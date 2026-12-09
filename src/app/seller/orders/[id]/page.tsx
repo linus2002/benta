@@ -2,7 +2,8 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { io } from "next/cache";
-import { MapPin, MessageCircle, Truck, User } from "lucide-react";
+import { ExternalLink, MapPin, MessageCircle, Printer, Truck, User } from "lucide-react";
+import { courierAutoBooks, courierMode } from "@/lib/integrations/couriers";
 import { sellerPage } from "@/server/seller/page";
 import { getStoreOrder } from "@/server/orders/service";
 import { ORDER_STATUS_LABEL } from "@/server/orders/state";
@@ -40,8 +41,12 @@ export default async function SellerOrderPage({ params }: { params: Promise<{ id
       />
 
       <div className="flex flex-wrap gap-2 print:hidden">
-        {s === "TO_PROCESS" && <ArrangeShipment orderId={o.id} courier={o.courierCode} integrated={o.courierCode === "INHOUSE"} />}
-        {s === "READY_TO_SHIP" && o.courierCode !== "INHOUSE" && <HandToCourier orderId={o.id} courier={o.courierCode} />}
+        {s === "TO_PROCESS" && <ArrangeShipment orderId={o.id} courier={o.courierCode} integrated={courierAutoBooks(o.courierCode)} sandbox={courierMode(o.courierCode) === "sandbox"} />}
+        {s === "READY_TO_SHIP" && o.courierCode !== "INHOUSE" && !o.shipment?.autoBooked && <HandToCourier orderId={o.id} courier={o.courierCode} />}
+        {o.shipment && ["READY_TO_SHIP", "SHIPPED", "FAILED_DELIVERY"].includes(s) && (
+          <Link href={`/seller/orders/waybills?ids=${o.id}`} className="inline-flex h-9 items-center gap-1.5 rounded-lg border px-3 text-sm hover:bg-muted"><Printer className="size-4" /> Print waybill</Link>
+        )}
+        {o.shipment?.labelUrl && <a href={o.shipment.labelUrl} target="_blank" rel="noreferrer" className="inline-flex h-9 items-center gap-1.5 rounded-lg border px-3 text-sm hover:bg-muted"><ExternalLink className="size-4" /> Courier tracking</a>}
         {["TO_PROCESS", "READY_TO_SHIP"].includes(s) && <SellerCancel orderId={o.id} />}
         {rr?.status === "REQUESTED" && <RespondReturn orderId={o.id} />}
         {rr && ["APPROVED", "ITEM_SHIPPED"].includes(rr.status) && <ConfirmReturnReceived orderId={o.id} amount={peso(rr.refundAmount)} />}
@@ -49,6 +54,12 @@ export default async function SellerOrderPage({ params }: { params: Promise<{ id
         <Link href={`/seller/messages?buyer=${o.buyer.id}`} className="inline-flex h-9 items-center gap-1.5 rounded-lg border px-3 text-sm hover:bg-muted"><MessageCircle className="size-4" /> Chat with buyer</Link>
       </div>
 
+      {s === "READY_TO_SHIP" && o.shipment?.autoBooked && (
+        <p className="rounded-xl border bg-primary/5 p-3 text-sm">
+          Booked with {o.courierCode}. Print the waybill and stick it on the parcel. Tracking updates arrive automatically.
+          {o.shipment.trackingNumber.startsWith("SBX-") && <span className="mt-1 block font-medium text-amber-700">Sandbox courier (development only): the parcel moves to delivered in about 8 minutes. No real pickup happens.</span>}
+        </p>
+      )}
       {s === "READY_TO_SHIP" && o.courierCode === "INHOUSE" && (
         <p className="rounded-xl border bg-primary/5 p-3 text-sm">Waiting for a Palengke rider to accept and pick up this parcel. Keep it packed with the order number visible.</p>
       )}

@@ -256,6 +256,7 @@ model User {
   roles         UserRole[] @default([BUYER])
   status        UserStatus @default(ACTIVE)
   emailVerified DateTime?
+  phoneVerifiedAt DateTime?
   lastSeenAt    DateTime?
   referralCode  String     @unique @default(cuid())
   referredById  String?
@@ -307,6 +308,7 @@ model User {
   voucherClaims   VoucherClaim[]
   aiConversations AiConversation[]
   affiliateLinks  AffiliateLink[]
+  verificationCodes VerificationCode[]
 
   @@index([status])
   @@index([createdAt])
@@ -337,6 +339,25 @@ model Session {
   user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId])
+  @@index([expiresAt])
+}
+
+/// One-time codes/tokens: password reset links (email), SMS OTPs (phone verify, phone login).
+/// Only a SHA-256 hash is stored; the plain value goes out once by email/SMS.
+model VerificationCode {
+  id         String    @id @default(cuid())
+  userId     String?
+  purpose    String    // PASSWORD_RESET | PHONE_VERIFY | PHONE_LOGIN
+  target     String    // email or phone the code was sent to
+  codeHash   String
+  attempts   Int       @default(0)
+  expiresAt  DateTime
+  consumedAt DateTime?
+  createdAt  DateTime  @default(now())
+  user       User?     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([target, purpose, createdAt])
+  @@index([codeHash])
   @@index([expiresAt])
 }
 
@@ -576,6 +597,8 @@ model Product {
   @@index([status, createdAt])
   @@index([status, basePrice])
   @@index([brandId])
+  /// Trigram index for typo-tolerant search (needs the pg_trgm extension; see migration).
+  @@index([name(ops: raw("gin_trgm_ops"))], type: Gin, map: "Product_name_trgm_idx")
 }
 
 model ProductImage {
@@ -1033,8 +1056,15 @@ model Shipment {
   assignments    DeliveryAssignment[]
   proof          ProofOfDelivery?
   isReturn       Boolean        @default(false)
+  /// Courier-side booking id (when booked through a courier API) and label link.
+  externalRef    String?
+  labelUrl       String?
+  /// Booked via a courier API (vs. tracking number typed in by the seller).
+  autoBooked     Boolean        @default(false)
+  lastSyncedAt   DateTime?
 
   @@index([status])
+  @@index([courierCode, status])
 }
 
 model ShipmentEvent {

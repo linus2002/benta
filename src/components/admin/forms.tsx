@@ -195,7 +195,7 @@ export function CourierDialog({ c }: { c: CourierRow }) {
 
 const METHODS: [string, string][] = [["COD", "Cash on delivery"], ["GCASH", "GCash"], ["MAYA", "Maya"], ["CARD", "Credit/debit card"], ["BANK_TRANSFER", "Online banking"]];
 
-export function SettingsForm({ v }: { v: { "payments.enabledMethods": string[]; "orders.autoCompleteDays": number; "orders.returnWindowDays": number; "catalog.requireProductApproval": boolean; "sellers.requireApproval": boolean; "payouts.minimumAmount": number; "marketing.abandonedCartHours": number; "platform.maintenanceMessage": string } }) {
+export function SettingsForm({ v }: { v: { "payments.enabledMethods": string[]; "orders.autoCompleteDays": number; "orders.returnWindowDays": number; "catalog.requireProductApproval": boolean; "sellers.requireApproval": boolean; "checkout.codRequiresVerifiedPhone": boolean; "payouts.minimumAmount": number; "marketing.abandonedCartHours": number; "platform.maintenanceMessage": string } }) {
   return (
     <ActionForm action={updateSettingsAction} className="grid gap-6">
       {(s) => (
@@ -212,6 +212,7 @@ export function SettingsForm({ v }: { v: { "payments.enabledMethods": string[]; 
           </fieldset>
           <fieldset className="grid gap-3"><legend className="mb-2 text-sm font-semibold">Approvals</legend>
             <label className="flex items-center gap-3 text-sm"><Switch name="requireSellerApproval" defaultChecked={v["sellers.requireApproval"]} /> New stores need admin verification</label>
+            <label className="flex items-center gap-3 text-sm"><Switch name="codRequiresVerifiedPhone" defaultChecked={v["checkout.codRequiresVerifiedPhone"]} /> Cash on Delivery needs an SMS-verified mobile number</label>
             <label className="flex items-center gap-3 text-sm"><Switch name="requireProductApproval" defaultChecked={v["catalog.requireProductApproval"]} /> New listings need admin review</label>
           </fieldset>
           <Field label="Site-wide notice" name="maintenanceMessage" errors={fieldErrors(s)} hint="Shown above the header on every marketplace page. Leave blank to hide."><Input name="maintenanceMessage" maxLength={300} defaultValue={v["platform.maintenanceMessage"]} placeholder="Scheduled maintenance Sunday 2–4 AM; checkout may be unavailable." /></Field>

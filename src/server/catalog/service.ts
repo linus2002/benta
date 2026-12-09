@@ -1,7 +1,9 @@
 import "server-only";
 import { db } from "@/server/db";
 import { flashPrice } from "@/server/promotions/pricing";
-import type { Prisma } from "@/generated/prisma/client";
+import { cache } from "react";
+import { Prisma } from "@/generated/prisma/client";
+import { likeEscape, parseQuery } from "@/lib/search-terms";
 
 // ── Shared DTOs ────────────────────────────────────────────────────
 
@@ -119,26 +121,95 @@ export async function categoryAndDescendantIds(slug: string): Promise<string[] |
   return ids;
 }
 
+// Relevance search. Pass 1 matches the query as typed (+ synonyms, plurals).
+// If nothing matches, pass 2 corrects typos against words that exist in the
+// catalog ("iphnoe" → "iphone") and reports the correction to the shopper.
+
+type Match = { ids: string[]; score: Map<string, number>; correctedQuery: string | null };
+
+async function rankMatches(groups: string[][], fullQuery: string) {
+  const conds: Prisma.Sql[] = [];
+  const scores: Prisma.Sql[] = [];
+  for (const vars of groups) {
+    // Short variants ("tee", "cp") only match whole words; longer ones also match inside words.
+    // Terms are letters/digits/hyphens only (see parseQuery), so they are safe in a regex.
+    const likes = vars.filter((v) => v.length >= 4).map((v) => `%${likeEscape(v)}%`);
+    const words = vars.map((v) => `\\m${v}\\M`);
+    const hit = (col: Prisma.Sql) => Prisma.sql`COALESCE(${col} ILIKE ANY(${likes}::text[]) OR ${col} ~* ANY(${words}::text[]), false)`;
+    const name = hit(Prisma.sql`p."name"`);
+    const tags = Prisma.sql`p."tags" && ${vars}::text[]`;
+    const brand = hit(Prisma.sql`b."name"`);
+    const cat = hit(Prisma.sql`c."name"`);
+    const desc = hit(Prisma.sql`p."description"`);
+    conds.push(Prisma.sql`(${name} OR ${tags} OR ${brand} OR ${cat} OR ${desc})`);
+    // Whole-word hits rank above substrings ("phone" beats "headphones").
+    scores.push(Prisma.sql`(CASE WHEN ${name} THEN 3 WHEN ${tags} THEN 2 WHEN ${brand} OR ${cat} THEN 1.5 ELSE 0.3 END)`);
+    scores.push(Prisma.sql`(CASE WHEN p."name" ~* ANY(${words}::text[]) THEN 1.5 ELSE 0 END)`);
+  }
+  const phrase = `%${likeEscape(fullQuery)}%`;
+  return db.$queryRaw<{ id: string; score: number }[]>`
+    SELECT p."id",
+           (${Prisma.join(scores, " + ")})
+           + CASE WHEN p."name" ILIKE ${phrase} THEN 4 ELSE 0 END
+           + similarity(p."name", ${fullQuery}) * 2
+           + ln(p."soldCount" + 1) * 0.15 + p."rating" * 0.1 AS "score"
+      FROM "Product" p
+      JOIN "Category" c ON c."id" = p."categoryId"
+      LEFT JOIN "Brand" b ON b."id" = p."brandId"
+     WHERE p."status" = 'ACTIVE' AND ${Prisma.join(conds, " AND ")}
+     ORDER BY "score" DESC
+     LIMIT 2000`;
+}
+
+/** Closest real catalog word for a misspelled term, or null. */
+async function correctTerm(term: string) {
+  if (term.length < 3 || /\d/.test(term)) return null;
+  const maxEdits = term.length >= 7 ? 2 : 1;
+  const rows = await db.$queryRaw<{ w: string }[]>`
+    SELECT w FROM (
+      SELECT DISTINCT lower(x) AS w FROM "Product" p, regexp_split_to_table(p."name", '[^[:alnum:]]+') AS x WHERE p."status" = 'ACTIVE'
+      UNION SELECT lower("name") FROM "Category" WHERE "isActive"
+      UNION SELECT lower("name") FROM "Brand"
+    ) t
+    WHERE length(w) BETWEEN ${term.length - 2} AND ${term.length + 2}
+      AND (levenshtein(w, ${term}) <= ${maxEdits}
+           OR (${term.length} >= 6 AND levenshtein(w, ${term}) <= 2 AND similarity(w, ${term}) >= 0.3)
+           OR similarity(w, ${term}) >= 0.45)
+    ORDER BY levenshtein(w, ${term}) ASC, similarity(w, ${term}) DESC, w ASC
+    LIMIT 1`;
+  const w = rows[0]?.w;
+  return w && w !== term ? w : null;
+}
+
+/** Cached per request so the result list and the facet sidebar share one lookup. */
+export const matchQuery = cache(async (q: string): Promise<Match> => {
+  const groups = parseQuery(q);
+  if (!groups.length) return { ids: [], score: new Map(), correctedQuery: null };
+  const toMatch = (rows: { id: string; score: number }[], correctedQuery: string | null): Match => ({
+    ids: rows.map((r) => r.id),
+    score: new Map(rows.map((r) => [r.id, Number(r.score)])),
+    correctedQuery,
+  });
+
+  const exact = await rankMatches(groups, q.toLowerCase());
+  if (exact.length) return toMatch(exact, null);
+
+  const terms = groups.map((g) => g[0]);
+  const fixed = await Promise.all(terms.map(async (t) => (await correctTerm(t)) ?? t));
+  const corrected = fixed.join(" ");
+  if (corrected === terms.join(" ")) return toMatch([], null);
+  const retry = await rankMatches(parseQuery(corrected), corrected);
+  return toMatch(retry, corrected);
+});
+
 export async function searchProducts(p: SearchParams) {
   const perPage = Math.min(60, p.perPage ?? 24);
   const page = Math.max(1, p.page ?? 1);
   const and: Prisma.ProductWhereInput[] = [publicProductWhere];
 
   const q = p.q?.trim();
-  if (q) {
-    const terms = q.split(/\s+/).filter(Boolean).slice(0, 6);
-    for (const t of terms) {
-      and.push({
-        OR: [
-          { name: { contains: t, mode: "insensitive" } },
-          { tags: { has: t.toLowerCase() } },
-          { brand: { name: { contains: t, mode: "insensitive" } } },
-          { category: { name: { contains: t, mode: "insensitive" } } },
-          { description: { contains: t, mode: "insensitive" } },
-        ],
-      });
-    }
-  }
+  const match = q ? await matchQuery(q) : null;
+  if (match) and.push({ id: { in: match.ids } });
   if (p.category) {
     const ids = await categoryAndDescendantIds(p.category);
     if (ids) and.push({ categoryId: { in: ids } });
@@ -152,32 +223,39 @@ export async function searchProducts(p: SearchParams) {
   if (p.condition) and.push({ condition: p.condition as Prisma.ProductWhereInput["condition"] });
 
   const where: Prisma.ProductWhereInput = { AND: and };
+  const correctedQuery = match?.correctedQuery ?? null;
+
+  // Relevance: order the filtered ids by match score, then load just this page.
+  if (match && (!p.sort || p.sort === "relevance")) {
+    const ok = await db.product.findMany({ where, select: { id: true } });
+    const ordered = ok.map((r) => r.id).sort((a, b) => (match.score.get(b) ?? 0) - (match.score.get(a) ?? 0));
+    const pageIds = ordered.slice((page - 1) * perPage, page * perPage);
+    const rows = await db.product.findMany({ where: { id: { in: pageIds } }, select: productCardSelect });
+    const pos = new Map(pageIds.map((id, i) => [id, i]));
+    rows.sort((a, b) => pos.get(a.id)! - pos.get(b.id)!);
+    const total = ordered.length;
+    return { items: await toCards(rows), total, page, pages: Math.max(1, Math.ceil(total / perPage)), perPage, correctedQuery };
+  }
+
   const orderBy: Prisma.ProductOrderByWithRelationInput[] =
     p.sort === "price_asc" ? [{ basePrice: "asc" }]
     : p.sort === "price_desc" ? [{ basePrice: "desc" }]
     : p.sort === "newest" ? [{ publishedAt: "desc" }]
     : p.sort === "rating" ? [{ rating: "desc" }, { ratingCount: "desc" }]
-    : p.sort === "popular" ? [{ soldCount: "desc" }]
-    : q ? [{ soldCount: "desc" }, { rating: "desc" }] // relevance proxy
     : [{ soldCount: "desc" }];
 
   const [rows, total] = await Promise.all([
     db.product.findMany({ where, orderBy, take: perPage, skip: (page - 1) * perPage, select: productCardSelect }),
     db.product.count({ where }),
   ]);
-
-  // Name matches first when searching (cheap relevance boost within the page).
-  if (q && (!p.sort || p.sort === "relevance")) {
-    const ql = q.toLowerCase();
-    rows.sort((a, b) => Number(b.name.toLowerCase().includes(ql)) - Number(a.name.toLowerCase().includes(ql)));
-  }
-  return { items: await toCards(rows), total, page, pages: Math.max(1, Math.ceil(total / perPage)), perPage };
+  return { items: await toCards(rows), total, page, pages: Math.max(1, Math.ceil(total / perPage)), perPage, correctedQuery };
 }
 
 /** Facets for the filter sidebar, scoped to the query/category. */
 export async function searchFacets(p: Pick<SearchParams, "q" | "category">) {
   const and: Prisma.ProductWhereInput[] = [publicProductWhere];
-  if (p.q) and.push({ OR: [{ name: { contains: p.q, mode: "insensitive" } }, { tags: { has: p.q.toLowerCase() } }] });
+  const q = p.q?.trim();
+  if (q) and.push({ id: { in: (await matchQuery(q)).ids } });
   if (p.category) {
     const ids = await categoryAndDescendantIds(p.category);
     if (ids) and.push({ categoryId: { in: ids } });
@@ -194,7 +272,12 @@ export async function searchSuggestions(q: string) {
   const term = q.trim();
   if (term.length < 2) return { products: [], categories: [], stores: [] };
   const [products, categories, stores] = await Promise.all([
-    db.product.findMany({ where: { ...publicProductWhere, name: { contains: term, mode: "insensitive" } }, select: { id: true, name: true, slug: true }, orderBy: { soldCount: "desc" }, take: 6 }),
+    // Same ranking as the results page, so suggestions handle synonyms and typos too.
+    matchQuery(term).then(async (m) => {
+      const ids = m.ids.slice(0, 20);
+      const rows = await db.product.findMany({ where: { ...publicProductWhere, id: { in: ids } }, select: { id: true, name: true, slug: true } });
+      return rows.sort((a, b) => (m.score.get(b.id) ?? 0) - (m.score.get(a.id) ?? 0)).slice(0, 6);
+    }),
     db.category.findMany({ where: { isActive: true, name: { contains: term, mode: "insensitive" } }, select: { name: true, slug: true }, take: 3 }),
     db.store.findMany({ where: { status: "ACTIVE", name: { contains: term, mode: "insensitive" } }, select: { name: true, slug: true, logoUrl: true }, take: 3 }),
   ]);

@@ -9,6 +9,8 @@ export const SETTING_DEFAULTS = {
   "orders.returnWindowDays": 7,
   "catalog.requireProductApproval": true as boolean,
   "sellers.requireApproval": true as boolean,
+  /** COD needs an SMS-verified mobile number (cuts fake COD orders). */
+  "checkout.codRequiresVerifiedPhone": true as boolean,
   "payouts.minimumAmount": 50000,
   "marketing.abandonedCartHours": 24,
   "platform.maintenanceMessage": "" as string,

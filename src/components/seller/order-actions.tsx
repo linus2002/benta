@@ -11,12 +11,19 @@ import { arrangeShipmentAction, confirmReturnReceivedAction, handToCourierAction
 
 const CANCEL_REASONS = ["Out of stock", "Unable to ship to this address", "Pricing error", "Buyer requested cancellation", "Suspected fraudulent order", "Other"];
 
-export function ArrangeShipment({ orderId, courier, integrated }: { orderId: string; courier: string; integrated: boolean }) {
+export function ArrangeShipment({ orderId, courier, integrated, sandbox }: { orderId: string; courier: string; integrated: boolean; sandbox?: boolean }) {
   const [open, setOpen] = useState(false);
   const [tracking, setTracking] = useState("");
   const { run, pending } = useRun();
   if (integrated)
-    return <ActionButton action={() => arrangeShipmentAction(orderId)}>Arrange shipment</ActionButton>;
+    return (
+      <ActionButton
+        action={() => arrangeShipmentAction(orderId)}
+        confirm={courier === "INHOUSE" ? undefined : { title: `Book ${courier} pickup?`, description: sandbox ? "Development sandbox: a simulated courier will be booked. No real pickup happens." : `${courier} will be booked for pickup from your store address.` }}
+      >
+        {courier === "INHOUSE" ? "Arrange shipment" : `Book ${courier} pickup`}
+      </ActionButton>
+    );
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger render={<Button />}>Arrange shipment</DialogTrigger>

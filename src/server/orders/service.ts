@@ -7,6 +7,7 @@ import { notify } from "@/server/notifications/service";
 import { executePendingRefunds, refundOrder } from "@/server/payments/service";
 import { audit } from "@/server/audit";
 import type { OrderStatus, Prisma } from "@/generated/prisma/client";
+import { courierAdapters } from "@/lib/integrations/couriers";
 
 export const BUYER_TABS: Record<string, OrderStatus[] | null> = {
   all: null,
@@ -153,6 +154,16 @@ export async function getStoreOrder(storeId: string, orderId: string) {
 
 export async function sellerCancel(storeId: string, actorId: string, orderId: string, reason: string) {
   const refundIds: string[] = [];
+  // A pickup booked through a courier API must be called off first, or a driver still shows up.
+  const booked = await db.shipment.findFirst({ where: { orderId, autoBooked: true, order: { storeId, status: "READY_TO_SHIP" } } });
+  if (booked) {
+    try {
+      await courierAdapters[booked.courierCode]?.cancel?.(booked);
+    } catch (e) {
+      console.error("[courier:cancel]", booked.trackingNumber, e);
+      throw new AppError(`${booked.courierCode} couldn't cancel the pickup (the driver may already be assigned). Contact ${booked.courierCode} first, then try again.`, "CONFLICT");
+    }
+  }
   await db.$transaction(async (tx) => {
     const order = await tx.order.findFirst({ where: { id: orderId, storeId } });
     if (!order) throw new AppError("Order not found.", "NOT_FOUND");

@@ -23,18 +23,71 @@ import { compactNumber, peso } from "@/lib/money";
 import { formatDistanceToNow } from "date-fns";
 import { cn } from "@/lib/utils";
 import { io } from "next/cache";
+import { JsonLd } from "@/components/seo/json-ld";
+import { absUrl, metaDescription } from "@/lib/seo";
 
 type Props = { params: Promise<{ slug: string }>; searchParams: Promise<{ rpage?: string; rstar?: string; rmedia?: string }> };
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   await io();
   const p = await getProductBySlug((await params).slug);
-  if (!p) return { title: "Product not found" };
+  if (!p) return { title: "Product not found", robots: { index: false } };
+  const price = Math.min(...p.variants.map((v) => v.price), p.basePrice);
+  const description = metaDescription(`${peso(price)} · ${p.store.name}. ${p.description}`);
+  const images = p.images.slice(0, 4).map((i) => ({ url: absUrl(i.url), alt: p.name }));
   return {
     title: p.name,
-    description: p.description.slice(0, 160),
-    openGraph: { title: p.name, images: p.images[0] ? [p.images[0].url] : [] },
+    description,
+    alternates: { canonical: `/product/${p.slug}` },
+    openGraph: { title: p.name, description, url: `/product/${p.slug}`, images },
+    twitter: { card: "summary_large_image", title: p.name, description, images: images.map((i) => i.url) },
   };
+}
+
+/** schema.org Product + breadcrumbs: lets Google show price, stock and stars in results. */
+function productJsonLd(product: NonNullable<Awaited<ReturnType<typeof getProductBySlug>>>, crumbs: { slug: string; name: string }[]) {
+  const url = absUrl(`/product/${product.slug}`);
+  const prices = product.variants.map((v) => (product.flash ? flashPrice(v.price, product.flash.discountBps) : v.price));
+  const inStock = product.variants.some((v) => v.stock > 0);
+  const toPeso = (c: number) => (c / 100).toFixed(2);
+  const low = prices.length ? Math.min(...prices) : product.basePrice;
+  const high = prices.length ? Math.max(...prices) : product.basePrice;
+  return [
+    {
+      "@context": "https://schema.org",
+      "@type": "Product",
+      name: product.name,
+      description: metaDescription(product.description, product.name),
+      image: product.images.map((i) => absUrl(i.url)),
+      url,
+      sku: product.variants[0]?.sku ?? product.id,
+      ...(product.brand ? { brand: { "@type": "Brand", name: product.brand.name } } : {}),
+      category: crumbs.map((c) => c.name).join(" > "),
+      itemCondition: `https://schema.org/${product.condition === "NEW" ? "NewCondition" : "UsedCondition"}`,
+      offers: {
+        "@type": "AggregateOffer",
+        priceCurrency: "PHP",
+        lowPrice: toPeso(low),
+        highPrice: toPeso(high),
+        offerCount: Math.max(1, prices.length),
+        availability: `https://schema.org/${inStock ? "InStock" : "OutOfStock"}`,
+        url,
+        seller: { "@type": "Organization", name: product.store.name, url: absUrl(`/store/${product.store.slug}`) },
+      },
+      ...(product.ratingCount > 0
+        ? { aggregateRating: { "@type": "AggregateRating", ratingValue: product.rating.toFixed(1), reviewCount: product.ratingCount, bestRating: 5, worstRating: 1 } }
+        : {}),
+    },
+    {
+      "@context": "https://schema.org",
+      "@type": "BreadcrumbList",
+      itemListElement: [
+        { name: "Home", url: absUrl("/") },
+        ...crumbs.map((c) => ({ name: c.name, url: absUrl(`/category/${c.slug}`) })),
+        { name: product.name, url },
+      ].map((c, i) => ({ "@type": "ListItem", position: i + 1, name: c.name, item: c.url })),
+    },
+  ];
 }
 
 const CONDITION_LABEL: Record<string, string> = { NEW: "Brand new", USED_LIKE_NEW: "Used – like new", USED_GOOD: "Used – good", USED_FAIR: "Used – fair" };
@@ -89,6 +142,7 @@ export default async function ProductPage({ params, searchParams }: Props) {
 
   return (
     <div className="container-page space-y-8 py-6">
+      <JsonLd data={productJsonLd(product, crumbs)} />
       <nav className="text-sm text-muted-foreground" aria-label="Breadcrumb">
         <Link href="/" className="hover:text-foreground">Home</Link>
         {crumbs.map((c) => (

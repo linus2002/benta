@@ -14,6 +14,9 @@ import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { compactNumber, peso } from "@/lib/money";
 import { format } from "date-fns";
 import { io } from "next/cache";
+import { JsonLd } from "@/components/seo/json-ld";
+import { absUrl, metaDescription } from "@/lib/seo";
+import { site } from "@/config/site";
 
 type Props = { params: Promise<{ slug: string }>; searchParams: Promise<RawSearch> };
 
@@ -25,7 +28,15 @@ const load = (slug: string) =>
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const s = await load((await params).slug);
-  return s ? { title: s.name, description: s.description?.slice(0, 160) } : { title: "Store not found" };
+  if (!s) return { title: "Store not found", robots: { index: false } };
+  const description = metaDescription(s.description, `Shop ${s.name} on ${site.name}${s.city ? `, ships from ${s.city}` : ""}.`);
+  const image = s.coverUrl ?? s.logoUrl;
+  return {
+    title: s.name,
+    description,
+    alternates: { canonical: `/store/${s.slug}` },
+    openGraph: { title: s.name, description, url: `/store/${s.slug}`, ...(image ? { images: [{ url: absUrl(image), alt: s.name }] } : {}) },
+  };
 }
 
 export default async function StorePage({ params, searchParams }: Props) {
@@ -51,6 +62,18 @@ export default async function StorePage({ params, searchParams }: Props) {
 
   return (
     <div className="pb-8">
+      <JsonLd
+        data={{
+          "@context": "https://schema.org",
+          "@type": "Store",
+          name: store.name,
+          url: absUrl(here),
+          ...(store.logoUrl ? { logo: absUrl(store.logoUrl), image: absUrl(store.logoUrl) } : {}),
+          ...(store.description ? { description: metaDescription(store.description) } : {}),
+          ...(store.city ? { address: { "@type": "PostalAddress", addressLocality: store.city, addressRegion: store.province ?? undefined, addressCountry: "PH" } } : {}),
+          ...(store.ratingCount > 0 ? { aggregateRating: { "@type": "AggregateRating", ratingValue: store.rating.toFixed(1), reviewCount: store.ratingCount, bestRating: 5 } } : {}),
+        }}
+      />
       <div className="relative h-40 bg-gradient-to-r from-primary/80 to-primary sm:h-52">
         {store.coverUrl && <Img src={store.coverUrl} alt="" className="size-full" />}
       </div>

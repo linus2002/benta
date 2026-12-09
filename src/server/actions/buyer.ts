@@ -161,10 +161,14 @@ export async function updateProfileAction(_: unknown, fd: FormData) {
       const taken = await db.user.findFirst({ where: { phone: v.phone, id: { not: me.id } } });
       if (taken) throw new AppError("That mobile number is used by another account.", "CONFLICT", { phone: ["Already in use"] });
     }
+    const current = await db.user.findUniqueOrThrow({ where: { id: me.id }, select: { phone: true } });
+    const phone = v.phone || null;
     await db.user.update({
       where: { id: me.id },
       data: {
-        name: v.name, phone: v.phone || null, avatarUrl: v.avatar?.[0] ?? undefined,
+        // A new number has to be verified again by SMS.
+        ...(phone !== current.phone ? { phoneVerifiedAt: null } : {}),
+        name: v.name, phone, avatarUrl: v.avatar?.[0] ?? undefined,
         profile: { upsert: { create: { bio: v.bio, notifyEmail: !!v.notifyEmail, notifySms: !!v.notifySms, marketingOptIn: !!v.marketingOptIn }, update: { bio: v.bio, notifyEmail: !!v.notifyEmail, notifySms: !!v.notifySms, marketingOptIn: !!v.marketingOptIn } } },
       },
     });
@@ -207,7 +211,7 @@ export async function quoteCheckoutAction(input: CheckoutInput) {
       })),
       platformVoucher: q.platformVoucher, platformVoucherError: q.platformVoucherError,
       subtotal: q.subtotal, shippingTotal: q.shippingTotal, discountTotal: q.discountTotal, grandTotal: q.grandTotal,
-      codAvailable: q.codAvailable, enabledMethods: q.enabledMethods,
+      codAvailable: q.codAvailable, codBlockedReason: q.codBlockedReason, enabledMethods: q.enabledMethods,
     };
   });
 }

@@ -8,6 +8,7 @@ import { ORDER_STATUS_LABEL } from "@/server/orders/state";
 import { PAYMENT_METHOD_LABEL } from "@/lib/integrations/payments/types";
 import { EmptyState, Img, PageHeader, PaginationLinks, StatusPill, orderTone } from "@/components/common/primitives";
 import { Input } from "@/components/ui/input";
+import { BulkOrdersBar } from "@/components/seller/bulk-orders";
 import { peso } from "@/lib/money";
 import { cn } from "@/lib/utils";
 import { format } from "date-fns";
@@ -22,6 +23,7 @@ export default async function SellerOrdersPage({ searchParams }: { searchParams:
   const sp = await searchParams;
   const tab = sp.tab && sp.tab in SELLER_TABS ? sp.tab : "all";
   const data = await listStoreOrders(ctx.store.id, { tab, q: sp.q, page: Number(sp.page) || 1 });
+  const bulk = tab === "to_process" ? "process" : tab === "ready" ? "ready" : null;
   const href = (o: Record<string, string | undefined>) => `/seller/orders?${new URLSearchParams(Object.entries({ tab, q: sp.q, ...o }).filter(([, v]) => v && v !== "all") as [string, string][])}`;
   return (
     <div>
@@ -39,13 +41,19 @@ export default async function SellerOrdersPage({ searchParams }: { searchParams:
           <Input name="q" defaultValue={sp.q} placeholder="Order no., buyer or product" className="h-9 w-64" aria-label="Search orders" />
         </form>
       </div>
+      {data.items.length > 0 && bulk && <BulkOrdersBar mode={bulk} />}
       {data.items.length === 0 ? (
         <EmptyState icon={ShoppingBag} title={sp.q ? "No matching orders" : "No orders here"} description={tab === "to_process" ? "You're all caught up." : undefined} />
       ) : (
         <ul className="space-y-3">
           {data.items.map((o) => (
-            <li key={o.id} className="rounded-xl border bg-card">
-              <Link href={`/seller/orders/${o.id}`} className="block hover:bg-muted/30">
+            <li key={o.id} className="flex rounded-xl border bg-card">
+              {bulk && (
+                <label className="flex items-start border-r px-3 pt-3" aria-label={`Select order ${o.number}`}>
+                  <input type="checkbox" form="bulk-orders" name="ids" value={o.id} className="size-4 accent-primary" />
+                </label>
+              )}
+              <Link href={`/seller/orders/${o.id}`} className="block min-w-0 flex-1 hover:bg-muted/30">
                 <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-b px-4 py-2.5 text-sm">
                   <span className="font-mono font-medium">{o.number}</span>
                   <span className="text-muted-foreground">{o.buyer.name}</span>

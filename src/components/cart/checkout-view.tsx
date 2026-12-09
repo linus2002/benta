@@ -182,7 +182,11 @@ export function CheckoutView({ addresses, initialAddressId, sandbox }: { address
                   <m.icon className="mt-0.5 size-4 text-primary" />
                   <span>
                     <span className="block font-medium">{m.label}</span>
-                    <span className="block text-xs text-muted-foreground">{disabled ? "Not available for orders above ₱20,000" : m.hint}</span>
+                    <span className="block text-xs text-muted-foreground">
+                      {!disabled ? m.hint
+                        : quote?.codBlockedReason === "PHONE" ? <>Verify your mobile number first. <Link href="/account/settings#phone" className="font-medium text-primary underline">Verify now</Link></>
+                        : "Not available for orders above ₱20,000"}
+                    </span>
                   </span>
                 </label>
               );

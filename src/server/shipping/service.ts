@@ -3,7 +3,8 @@ import { db } from "@/server/db";
 import { AppError } from "@/server/errors";
 import { transition } from "@/server/orders/core";
 import { notify } from "@/server/notifications/service";
-import { courierAdapters } from "@/lib/integrations/couriers";
+import { courierAdapters, courierAutoBooks, type Party } from "@/lib/integrations/couriers";
+import type { AddressSnapshot } from "@/server/rider/service";
 import { riderFee } from "./rates";
 import type { ShipmentStatus } from "@/generated/prisma/enums";
 
@@ -27,17 +28,34 @@ export const shipmentLabel = (s: ShipmentStatus) => SHIPMENT_LABEL[s];
 export async function arrangeShipment(storeId: string, actorId: string, orderId: string, manualTracking?: string) {
   const order = await db.order.findFirst({
     where: { id: orderId, storeId },
-    include: { checkout: { select: { shippingAddress: true, paymentMethod: true } }, store: true, items: { include: { product: { select: { weightGrams: true } } } } },
+    include: {
+      checkout: { select: { shippingAddress: true, paymentMethod: true } },
+      store: { include: { owner: { select: { phone: true } } } },
+      items: { include: { product: { select: { weightGrams: true } } } },
+    },
   });
   if (!order) throw new AppError("Order not found.", "NOT_FOUND");
-  if (order.status !== "TO_PROCESS") throw new AppError("Only orders to process can be shipped.", "CONFLICT");
+  if (order.status !== "TO_PROCESS") throw new AppError(`Order ${order.number} isn't waiting to be shipped.`, "CONFLICT");
 
   const weightGrams = order.items.reduce((a, i) => a + i.product.weightGrams * i.quantity, 0);
   const adapter = courierAdapters[order.courierCode] ?? courierAdapters.INHOUSE;
-  const pickup = { name: order.store.name, address: order.store.businessAddress, city: order.store.city, province: order.store.province, lat: order.store.lat, lng: order.store.lng };
-  const booked = await adapter.book({ orderNumber: order.number, weightGrams, pickup, dropoff: order.checkout.shippingAddress, codAmount: order.checkout.paymentMethod === "COD" ? order.total : null });
+  const st = order.store;
+  const pickup: Party = { name: st.name, phone: st.owner.phone, address: st.businessAddress ?? "", city: st.city, province: st.province, lat: st.lat, lng: st.lng };
+  const to = (order.checkout.shippingAddress ?? {}) as AddressSnapshot;
+  const dropoff: Party = {
+    name: to.recipient ?? "", phone: to.phone ?? null,
+    address: [to.line1, to.line2, to.barangay].filter(Boolean).join(", "), city: to.city ?? null, province: to.province ?? null,
+    lat: to.lat ?? null, lng: to.lng ?? null,
+  };
+  const codAmount = order.checkout.paymentMethod === "COD" ? order.total : null;
+  const itemSummary = order.items.map((i) => `${i.quantity}× ${i.productName}`).join(", ").slice(0, 200);
+
+  const booked = manualTracking?.trim() ? null : await adapter.book({ orderNumber: order.number, weightGrams, pickup, dropoff, codAmount, itemSummary });
   const trackingNumber = booked?.trackingNumber ?? manualTracking?.trim();
   if (!trackingNumber) throw new AppError(`Enter the ${order.courierCode} tracking number to continue.`, "VALIDATION", { tracking: ["Tracking number required"] });
+  const dupe = await db.shipment.findUnique({ where: { trackingNumber }, select: { id: true } });
+  if (dupe) throw new AppError("That tracking number is already used by another order.", "CONFLICT", { tracking: ["Already used"] });
+  const courierName = order.courierCode === "INHOUSE" ? "a Palengke rider" : order.courierCode;
 
   await db.$transaction(async (tx) => {
     await transition(tx, orderId, "READY_TO_SHIP", "SELLER", { actorId, expectFrom: ["TO_PROCESS"] });
@@ -46,20 +64,47 @@ export async function arrangeShipment(storeId: string, actorId: string, orderId:
       data: {
         orderId, courierCode: order.courierCode, trackingNumber, status: "AWAITING_PICKUP",
         pickupAddress: pickup, dropoffAddress: order.checkout.shippingAddress ?? {}, weightGrams, fee: order.shippingFee, estimatedDelivery: eta,
-        events: { create: { status: "AWAITING_PICKUP", description: `Seller packed the order. Waiting for ${order.courierCode === "INHOUSE" ? "a Palengke rider" : order.courierCode} pickup.`, location: order.store.city } },
+        externalRef: booked?.externalRef ?? null, labelUrl: booked?.labelUrl ?? null,
+        autoBooked: !!booked && order.courierCode !== "INHOUSE",
+        events: { create: { status: "AWAITING_PICKUP", description: `Seller packed the order. ${booked?.sandbox ? "Sandbox courier booked. " : ""}Waiting for ${courierName} pickup.`, location: st.city } },
       },
     });
     if (order.courierCode === "INHOUSE") {
       // Offer to approved, online riders serving the store's city (fallback: all approved riders).
-      let riders = await tx.riderProfile.findMany({ where: { isApproved: true, isOnline: true, serviceArea: { equals: order.store.city ?? "", mode: "insensitive" } }, take: 10 });
+      let riders = await tx.riderProfile.findMany({ where: { isApproved: true, isOnline: true, serviceArea: { equals: st.city ?? "", mode: "insensitive" } }, take: 10 });
       if (riders.length === 0) riders = await tx.riderProfile.findMany({ where: { isApproved: true }, take: 10 });
       for (const r of riders) {
         await tx.deliveryAssignment.create({ data: { shipmentId: shipment.id, riderId: r.userId, fee: riderFee(order.shippingFee) } });
-        await notify({ userId: r.userId, type: "DELIVERY", title: "New delivery available", body: `Pickup at ${order.store.name}, ${order.store.city ?? ""}. Earn ₱${(riderFee(order.shippingFee) / 100).toFixed(0)}.`, link: "/rider" }, tx);
+        await notify({ userId: r.userId, type: "DELIVERY", title: "New delivery available", body: `Pickup at ${st.name}, ${st.city ?? ""}. Earn ₱${(riderFee(order.shippingFee) / 100).toFixed(0)}.`, link: "/rider" }, tx);
       }
     }
     await notify({ userId: order.buyerId, type: "SHIPPING", title: "Your order is packed", body: `Order ${order.number} is ready and waiting for courier pickup. Tracking: ${trackingNumber}`, link: `/account/orders/${orderId}` }, tx);
   });
+  return { trackingNumber };
+}
+
+/** Bulk "Arrange shipment" for one-click couriers. Each order succeeds or fails on its own. */
+export async function arrangeShipments(storeId: string, actorId: string, orderIds: string[]) {
+  const results: { orderId: string; ok: boolean; message: string }[] = [];
+  for (const orderId of orderIds.slice(0, 50)) {
+    const o = await db.order.findFirst({ where: { id: orderId, storeId }, select: { number: true, courierCode: true } });
+    if (!o) {
+      results.push({ orderId, ok: false, message: "Order not found" });
+      continue;
+    }
+    if (!courierAutoBooks(o.courierCode)) {
+      results.push({ orderId, ok: false, message: `${o.number}: ${o.courierCode} needs a tracking number, so arrange it on the order page` });
+      continue;
+    }
+    try {
+      const r = await arrangeShipment(storeId, actorId, orderId);
+      results.push({ orderId, ok: true, message: `${o.number}: ${r.trackingNumber}` });
+    } catch (e) {
+      results.push({ orderId, ok: false, message: `${o.number}: ${e instanceof AppError ? e.message : "booking failed"}` });
+      if (!(e instanceof AppError)) console.error("[shipping:bulk]", orderId, e);
+    }
+  }
+  return results;
 }
 
 /** Seller hands parcel to a 3rd-party courier (non-INHOUSE). */
@@ -175,15 +220,69 @@ export async function riderCompleteDelivery(riderId: string, assignmentId: strin
   });
 }
 
-/** Courier webhook/manual tracking updates for 3rd-party couriers. */
-export async function courierStatusUpdate(trackingNumber: string, status: ShipmentStatus, description: string) {
-  await db.$transaction(async (tx) => {
+/** Order of shipment stages; courier updates only ever move a parcel forward. */
+const STAGE: Record<ShipmentStatus, number> = {
+  PENDING: 0, AWAITING_PICKUP: 1, PICKED_UP: 2, IN_TRANSIT: 3, OUT_FOR_DELIVERY: 4, FAILED: 4, DELIVERED: 5, RETURNING: 6, RETURNED: 7,
+};
+
+/**
+ * Applies a status from a 3rd-party courier (API sync or webhook). Idempotent:
+ * repeats and out-of-order (older) updates are ignored. Returns whether it changed anything.
+ */
+export async function courierStatusUpdate(trackingNumber: string, status: ShipmentStatus, description: string, opts: { courierCode?: string; location?: string } = {}) {
+  return db.$transaction(async (tx) => {
     const s = await tx.shipment.findUnique({ where: { trackingNumber }, include: { order: true } });
-    if (!s) throw new AppError("Unknown tracking number.", "NOT_FOUND");
-    await addShipmentEvent(s.id, status, description, null, tx);
-    if (status === "DELIVERED" && s.order.status === "SHIPPED") await transition(tx, s.orderId, "DELIVERED", "SYSTEM");
-    if (status === "FAILED" && s.order.status === "SHIPPED") await transition(tx, s.orderId, "FAILED_DELIVERY", "SYSTEM");
+    if (!s || (opts.courierCode && s.courierCode !== opts.courierCode)) throw new AppError("Unknown tracking number.", "NOT_FOUND");
+    if (s.courierCode === "INHOUSE") throw new AppError("In-house deliveries are updated by the rider app.", "CONFLICT");
+    const retry = s.status === "FAILED" && (status === "PICKED_UP" || status === "IN_TRANSIT" || status === "OUT_FOR_DELIVERY");
+    if (status === s.status || (STAGE[status] < STAGE[s.status] && !retry)) return false;
+
+    await addShipmentEvent(s.id, status, description, { location: opts.location }, tx);
+    const order = s.order;
+    const link = `/account/orders/${order.id}`;
+    if ((status === "PICKED_UP" || status === "IN_TRANSIT" || status === "OUT_FOR_DELIVERY") && (order.status === "READY_TO_SHIP" || order.status === "FAILED_DELIVERY")) {
+      await transition(tx, order.id, "SHIPPED", "SYSTEM", { note: order.status === "FAILED_DELIVERY" ? "Re-attempt" : undefined });
+      await notify({ userId: order.buyerId, type: "SHIPPING", title: "Order shipped", body: `Order ${order.number} is on its way via ${s.courierCode}. Tracking: ${s.trackingNumber}`, link }, tx);
+    }
+    if (status === "OUT_FOR_DELIVERY") {
+      await notify({ userId: order.buyerId, type: "DELIVERY", title: "Out for delivery 🛵", body: `Order ${order.number} will arrive today.`, link, sms: true }, tx);
+    }
+    if (status === "DELIVERED") {
+      if (order.status === "READY_TO_SHIP") await transition(tx, order.id, "SHIPPED", "SYSTEM");
+      if (order.status === "READY_TO_SHIP" || order.status === "SHIPPED") await transition(tx, order.id, "DELIVERED", "SYSTEM");
+      await notify({ userId: order.buyerId, type: "DELIVERY", title: "Delivered ✅", body: `Order ${order.number} was delivered. Confirm receipt or request a return within 7 days.`, link, email: true }, tx);
+    }
+    if (status === "FAILED") {
+      await tx.shipment.update({ where: { id: s.id }, data: { attempts: { increment: 1 }, failureReason: description } });
+      if (order.status === "SHIPPED") await transition(tx, order.id, "FAILED_DELIVERY", "SYSTEM", { note: description });
+      await notify({ userId: order.buyerId, type: "DELIVERY", title: "Delivery attempt failed", body: `${s.courierCode} couldn't deliver ${order.number}: ${description}`, link, sms: true }, tx);
+      const store = await tx.store.findUniqueOrThrow({ where: { id: order.storeId }, select: { ownerId: true } });
+      await notify({ userId: store.ownerId, type: "DELIVERY", title: "Delivery failed", body: `${order.number}: ${description}`, link: `/seller/orders/${order.id}` }, tx);
+    }
+    return true;
   });
+}
+
+/** Cron: pull the latest status for API/sandbox-booked parcels that are still moving. */
+export async function syncCourierShipments() {
+  const open = await db.shipment.findMany({
+    where: { autoBooked: true, status: { in: ["AWAITING_PICKUP", "PICKED_UP", "IN_TRANSIT", "OUT_FOR_DELIVERY"] } },
+    orderBy: [{ lastSyncedAt: { sort: "asc", nulls: "first" } }],
+    take: 100,
+    select: { id: true, trackingNumber: true, externalRef: true, createdAt: true, status: true, courierCode: true },
+  });
+  let updated = 0;
+  for (const sh of open) {
+    const adapter = courierAdapters[sh.courierCode];
+    try {
+      const u = await adapter?.track?.(sh);
+      if (u && (await courierStatusUpdate(sh.trackingNumber, u.status, u.description))) updated++;
+    } catch (e) {
+      console.error("[courier-sync]", sh.trackingNumber, e);
+    }
+    await db.shipment.update({ where: { id: sh.id }, data: { lastSyncedAt: new Date() } });
+  }
+  return { checked: open.length, updated };
 }
 
 export async function trackByNumber(trackingNumber: string) {

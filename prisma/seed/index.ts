@@ -39,6 +39,8 @@ async function main() {
       { code: "LBC", name: "LBC Express", baseFee: 6500, perKgFee: 2500, interIslandSurcharge: 5000, etaDaysMin: 2, etaDaysMax: 4 },
       { code: "NINJAVAN", name: "Ninja Van", baseFee: 4000, perKgFee: 1800, interIslandSurcharge: 7000, etaDaysMin: 3, etaDaysMax: 6 },
       { code: "FLASH", name: "Flash Express", baseFee: 3600, perKgFee: 1900, interIslandSurcharge: 6500, etaDaysMin: 2, etaDaysMax: 5 },
+      // Same-city on-demand; inactive until LALAMOVE_API_KEY/SECRET are configured and an admin switches it on.
+      { code: "LALAMOVE", name: "Lalamove", baseFee: 12000, perKgFee: 1000, interIslandSurcharge: 0, etaDaysMin: 0, etaDaysMax: 0, isActive: false, trackingUrl: null },
     ],
   });
 
@@ -85,7 +87,7 @@ async function main() {
     { city: "Baguio", province: "Benguet", region: "CAR", barangay: "Session Road", postalCode: "2600" },
   ];
   for (let i = 1; i <= 5; i++) {
-    const u = await mkUser(`buyer${i}@palengke.test`, buyerNames[i - 1], ["BUYER"], { phone: `0917000000${i}` });
+    const u = await mkUser(`buyer${i}@palengke.test`, buyerNames[i - 1], ["BUYER"], { phone: `0917000000${i}`, phoneVerifiedAt: new Date() });
     const c = cities[i - 1];
     await db.address.create({ data: { userId: u.id, label: "Home", recipient: u.name, phone: `0917000000${i}`, line1: `${10 + i} Mabini St.`, ...c, isDefault: true } });
     buyers.push(u);
@@ -97,7 +99,7 @@ async function main() {
   const riderNames = ["Ramon Aquino", "Lito Garcia", "Nestor Flores"];
   const riderAreas = ["Makati", "Quezon City", "Cebu City"];
   for (let i = 1; i <= 3; i++) {
-    const r = await mkUser(`rider${i}@palengke.test`, riderNames[i - 1], ["RIDER", "BUYER"], { phone: `0918000000${i}` });
+    const r = await mkUser(`rider${i}@palengke.test`, riderNames[i - 1], ["RIDER", "BUYER"], { phone: `0918000000${i}`, phoneVerifiedAt: new Date() });
     await db.riderProfile.create({ data: { userId: r.id, vehicleType: "MOTORCYCLE", plateNumber: `NAB ${1000 + i}`, licenseNumber: `N01-23-${450000 + i}`, serviceArea: riderAreas[i - 1], isApproved: true, isOnline: i !== 3, rating: 4.8, ratingCount: 50 + i * 10 } });
     riders.push(r);
   }

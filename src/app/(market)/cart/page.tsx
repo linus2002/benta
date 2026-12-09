@@ -9,7 +9,7 @@ import { EmptyState, PageHeader, SectionHeader } from "@/components/common/primi
 import { ProductRail } from "@/components/product/product-card";
 import { buttonVariants } from "@/components/ui/button";
 
-export const metadata: Metadata = { title: "Cart" };
+export const metadata: Metadata = { title: "Cart", robots: { index: false } };
 
 export default async function CartPage() {
   const user = await requireUserPage("/cart");

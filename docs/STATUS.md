@@ -10,6 +10,7 @@
 - `npx tsx scripts/dev-session.ts buyer1@palengke.test` prints a `plk_session=…` cookie for curl (dev only, demo users only)
 - `npx tsx --conditions=react-server scripts/smoke-checkout.ts` exercises checkout → sandbox webhook → COD end to end
 - `npx tsx --conditions=react-server scripts/smoke-seller.ts` (catalog) and `scripts/smoke-seller-ops.ts` (live, payout, staff; set `SELLER_COOKIE` to also render the live control room). Both clean up after themselves
+- `SELLER_COOKIE=… npx tsx --conditions=react-server scripts/smoke-growth.ts` covers SMS codes, reset links, the COD verified-phone rule, courier sandbox booking + sync, the signed courier webhook, search typo correction, robots/sitemap/JSON-LD and waybills
 - `npx tsx --conditions=react-server scripts/smoke-assistant.ts` tests the assistant's parsing + fallback, and one real Claude call when a key is set
 
 ## Notes on Next 16 `cacheComponents`
@@ -37,6 +38,13 @@
 - Quality: `npm test` (vitest: order state machine, voucher/pricing, shipping rates, money, CSV, assistant parsing, review scoring), `npm run lint` and `npm run typecheck` clean
 - `npm run db:purge-demo` dry-runs removal of all demo users/stores/products and dependent rows (FK-walk, one transaction); `-- --yes` commits. Refuses if real users have orders with demo stores (`--include-real-orders` to override). Platform config (categories, couriers, roles, settings, banners) is kept
 
+- Account recovery + phone: `/forgot-password` → emailed reset link (30 min, single use, hashed at rest, signs out all devices); SMS code login tab on `/login`; mobile verification in Account settings. Codes live in `VerificationCode` (6 digits, 10 min, 5 tries, 60 s resend cooldown). Without an email/SMS provider in development the code/link is shown on screen, labelled dev-only; in production a missing provider is an error
+- COD needs an SMS-verified mobile number (`checkout.codRequiresVerifiedPhone`, admin switch in Settings). Demo accounts are pre-verified
+- Search: synonyms (Filipino ↔ English, `src/lib/search-terms.ts`), plural folding, whole-word ranking, typo correction from catalog words ("cofee" → "coffee", shown as "Showing results for…"). Uses Postgres `pg_trgm` + `fuzzystrmatch` (migrations enable them). Suggestions share the same ranking
+- SEO: `robots.txt` (private areas + search blocked; set `APP_ENV=production` only on the live site), `sitemap.xml` (products/stores/categories with images, built per request), canonical links, Open Graph/Twitter cards, default share image, JSON-LD (Product with price/stock/rating, BreadcrumbList, Store, Organization, WebSite search). Account/seller/rider/checkout pages are noindex
+- Couriers: Lalamove API v3 adapter (quotation → order, status polling, cancel; same-city same-day only, off until keys are set and an admin enables it). J&T/LBC/Ninja Van/Flash are partner-only APIs: manual tracking number in production, simulated sandbox courier in development (`SBX-` tracking, moves to delivered in ~8 min). `courier-sync` cron job polls booked parcels; signed webhook `/api/webhooks/couriers/[code]` accepts partner updates (forward-only, idempotent). Printable 4×6" waybills with Code 128 barcodes, bulk "Arrange shipment" and bulk waybill printing; cancelling an order cancels the courier pickup
+
 ## Next up
-1. Production deploy: managed Postgres, object storage for uploads, live PayMongo/courier/SMS/email keys, `ANTHROPIC_API_KEY` for the assistant, cron hitting `/api/cron`
-2. Live video ingest: sellers currently paste an HLS playback URL from their provider (Mux/Cloudflare/IVS)
+1. Production deploy: managed Postgres (with `pg_trgm` + `fuzzystrmatch`), object storage for uploads, live PayMongo/Lalamove/SMS (Semaphore)/email (Resend) keys, `COURIER_WEBHOOK_SECRET`, `APP_ENV=production`, `ANTHROPIC_API_KEY` for the assistant, cron hitting `/api/cron` (include `courier-sync` every 5 min)
+2. Courier partner accounts for J&T / LBC / Ninja Van / Flash (or an aggregator) to replace manual tracking numbers; they post to the signed webhook
+3. Live video ingest: sellers currently paste an HLS playback URL from their provider (Mux/Cloudflare/IVS)

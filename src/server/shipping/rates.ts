@@ -3,6 +3,9 @@
  * Fee = base + perKg × ceil(kg)  (+ inter-island surcharge)  × option multiplier.
  */
 
+/** On-demand couriers that only make same-city, same-day trips. */
+export const SAME_DAY_ONLY = new Set(["LALAMOVE"]);
+
 export type IslandGroup = "LUZON" | "VISAYAS" | "MINDANAO";
 
 const VISAYAS = ["region vi", "region vii", "region viii", "western visayas", "central visayas", "eastern visayas", "negros island region", "nir"];
@@ -53,6 +56,8 @@ export function quoteShipping(params: {
     !!params.origin.city && params.origin.city.trim().toLowerCase() === params.destination.city.trim().toLowerCase();
 
   const quotes: ShippingQuote[] = [];
+  const sameDayCouriers = params.couriers.filter((c) => SAME_DAY_ONLY.has(c.code));
+  params = { ...params, couriers: params.couriers.filter((c) => !SAME_DAY_ONLY.has(c.code)) };
   for (const c of params.couriers) {
     const fee = c.baseFee + c.perKgFee * kg + (interIsland ? c.interIslandSurcharge : 0);
     const extraDays = interIsland ? 2 : 0;
@@ -66,7 +71,7 @@ export function quoteShipping(params: {
     });
   }
   const cheapest = [...quotes].sort((a, b) => a.fee - b.fee)[0];
-  if (cheapest) {
+  if (cheapest && params.couriers.length) {
     const fastest = params.couriers.reduce((a, b) => (a.etaDaysMin <= b.etaDaysMin ? a : b));
     const fFee = fastest.baseFee + fastest.perKgFee * kg + (interIsland ? fastest.interIslandSurcharge : 0);
     quotes.push({
@@ -80,6 +85,10 @@ export function quoteShipping(params: {
   }
   if (sameCity && params.couriers.some((c) => c.code === "INHOUSE")) {
     quotes.push({ option: "SAME_DAY", courierCode: "INHOUSE", label: "Same-day rider delivery", fee: 9900 + 1000 * (kg - 1), etaDaysMin: 0, etaDaysMax: 0 });
+  } else if (sameCity && sameDayCouriers[0]) {
+    // No Palengke riders here: fall back to an on-demand courier (e.g. Lalamove).
+    const c = sameDayCouriers[0];
+    quotes.push({ option: "SAME_DAY", courierCode: c.code, label: `${c.name} same-day`, fee: c.baseFee + c.perKgFee * (kg - 1), etaDaysMin: 0, etaDaysMax: 0 });
   }
   return quotes.sort((a, b) => a.fee - b.fee);
 }

@@ -4,7 +4,7 @@ import { db } from "@/server/db";
 import { CheckoutView } from "@/components/cart/checkout-view";
 import { PageHeader } from "@/components/common/primitives";
 
-export const metadata: Metadata = { title: "Checkout" };
+export const metadata: Metadata = { title: "Checkout", robots: { index: false } };
 
 export default async function CheckoutPage() {
   const user = await requireUserPage("/checkout");

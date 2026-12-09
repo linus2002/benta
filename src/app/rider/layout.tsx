@@ -8,7 +8,7 @@ import { OnlineToggle } from "@/components/rider/rider-ui";
 import { RiderNav } from "@/components/rider/rider-nav";
 import { Button } from "@/components/ui/button";
 
-export const metadata: Metadata = { title: { template: "%s · Rider", default: "Rider" } };
+export const metadata: Metadata = { title: { template: "%s · Rider", default: "Rider" }, robots: { index: false } };
 
 async function Chrome({ children }: { children: React.ReactNode }) {
   const { user, profile } = await riderPage();

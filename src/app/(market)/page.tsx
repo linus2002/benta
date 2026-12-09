@@ -13,6 +13,9 @@ import { Img, SectionHeader, Stars } from "@/components/common/primitives";
 import { Countdown } from "@/components/common/client";
 import { peso, compactNumber } from "@/lib/money";
 import { io } from "next/cache";
+import { site } from "@/config/site";
+import { JsonLd } from "@/components/seo/json-ld";
+import { absUrl } from "@/lib/seo";
 
 export default async function HomePage() {
   await io(); // request-time render (prices, flash sales, stock change constantly)
@@ -33,6 +36,18 @@ export default async function HomePage() {
 
   return (
     <div className="container-page space-y-10 py-6">
+      <JsonLd
+        data={[
+          { "@context": "https://schema.org", "@type": "Organization", name: site.name, url: absUrl("/"), logo: absUrl("/opengraph-image"), email: site.supportEmail },
+          {
+            "@context": "https://schema.org",
+            "@type": "WebSite",
+            name: site.name,
+            url: absUrl("/"),
+            potentialAction: { "@type": "SearchAction", target: { "@type": "EntryPoint", urlTemplate: `${absUrl("/search")}?q={search_term_string}` }, "query-input": "required name=search_term_string" },
+          },
+        ]}
+      />
       <HeroCarousel banners={banners} />
 
       <section aria-labelledby="cats">

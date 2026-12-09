@@ -1,7 +1,10 @@
+import type { Metadata } from "next";
 import { Suspense } from "react";
 import { AccountNav } from "@/components/account/account-nav";
 import { requireUserPage } from "@/server/auth/guards";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
+
+export const metadata: Metadata = { robots: { index: false } };
 
 async function Sidebar() {
   const user = await requireUserPage("/account");

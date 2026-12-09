@@ -10,7 +10,7 @@ import { SellerNav, StoreSwitcher } from "@/components/seller/seller-nav";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 
-export const metadata: Metadata = { title: { template: "%s · Seller Center", default: "Seller Center" } };
+export const metadata: Metadata = { title: { template: "%s · Seller Center", default: "Seller Center" }, robots: { index: false } };
 
 async function Chrome({ children }: { children: React.ReactNode }) {
   const ctx = await sellerPage();
@@ -23,7 +23,7 @@ async function Chrome({ children }: { children: React.ReactNode }) {
   const status = ctx.store.status;
   return (
     <>
-      <header className="sticky top-0 z-40 border-b bg-background">
+      <header className="sticky top-0 z-40 border-b bg-background print:hidden">
         <div className="mx-auto flex h-14 max-w-[1400px] items-center gap-3 px-4">
           <Logo href="/seller" suffix="Seller" />
           <div className="ml-auto flex items-center gap-2">
@@ -44,8 +44,8 @@ async function Chrome({ children }: { children: React.ReactNode }) {
           </div>
         )}
       </header>
-      <div className="mx-auto grid max-w-[1400px] gap-6 px-4 py-6 lg:grid-cols-[210px_1fr]">
-        <aside className="lg:sticky lg:top-20 lg:self-start">
+      <div className="mx-auto grid max-w-[1400px] gap-6 px-4 py-6 lg:grid-cols-[210px_1fr] print:block print:p-0">
+        <aside className="lg:sticky lg:top-20 lg:self-start print:hidden">
           <p className="mb-2 hidden truncate px-3 text-xs font-medium text-muted-foreground uppercase lg:block">{ctx.store.name}</p>
           <SellerNav perms={permsOf(ctx)} badges={{ "/seller/orders": toProcess + returns, "/seller/questions": unanswered }} />
         </aside>

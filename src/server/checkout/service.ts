@@ -50,17 +50,21 @@ export type Quote = {
   grandTotal: number;
   paymentMethod: PaymentMethod;
   codAvailable: boolean;
+  /** Why COD is off: order too large, or the buyer hasn't verified a mobile number. */
+  codBlockedReason: "TOTAL" | "PHONE" | null;
   enabledMethods: PaymentMethod[];
 };
 
 const COD_MAX = 2_000_000; // ₱20,000
 
 export async function quoteCheckout(userId: string, input: CheckoutInput): Promise<Quote> {
-  const [cart, address, couriers, enabledMethods] = await Promise.all([
+  const [cart, address, couriers, enabledMethods, codNeedsPhone, buyer] = await Promise.all([
     getCart(userId),
     db.address.findFirst({ where: { id: input.addressId, userId } }),
     db.courier.findMany({ where: { isActive: true } }),
     getSetting("payments.enabledMethods"),
+    getSetting("checkout.codRequiresVerifiedPhone"),
+    db.user.findUnique({ where: { id: userId }, select: { phoneVerifiedAt: true } }),
   ]);
   if (!address) throw new AppError("Please choose a delivery address.", "VALIDATION");
 
@@ -170,11 +174,13 @@ export async function quoteCheckout(userId: string, input: CheckoutInput): Promi
   const discountTotal = out.reduce((a, g) => a + g.storeDiscount + g.platformDiscount + g.shippingDiscount, 0);
   const grandTotal = out.reduce((a, g) => a + g.total, 0);
   const methods = (Array.isArray(enabledMethods) ? enabledMethods : ["COD", "GCASH", "MAYA", "CARD", "BANK_TRANSFER"]) as PaymentMethod[];
+  const codBlockedReason = grandTotal > COD_MAX ? "TOTAL" : codNeedsPhone && !buyer?.phoneVerifiedAt ? "PHONE" : null;
   return {
     groups: out, address, platformVoucher, platformVoucherError,
     subtotal, shippingTotal, discountTotal, grandTotal,
     paymentMethod: input.paymentMethod,
-    codAvailable: grandTotal <= COD_MAX && methods.includes("COD"),
+    codAvailable: !codBlockedReason && methods.includes("COD"),
+    codBlockedReason,
     enabledMethods: methods,
   };
 }
@@ -195,7 +201,8 @@ export async function placeOrder(user: { id: string; name: string; email: string
   const badStore = q.groups.find((g) => g.storeVoucherError);
   if (badStore) throw new AppError(`${badStore.store.name}: ${badStore.storeVoucherError}`, "VALIDATION");
   if (!q.enabledMethods.includes(input.paymentMethod)) throw new AppError("This payment method is currently unavailable.", "PAYMENT");
-  if (input.paymentMethod === "COD" && !q.codAvailable) throw new AppError("Cash on delivery isn't available for this order total.", "PAYMENT");
+  if (input.paymentMethod === "COD" && !q.codAvailable)
+    throw new AppError(q.codBlockedReason === "PHONE" ? "Verify your mobile number in Account settings to use Cash on Delivery." : "Cash on delivery isn't available for this order total.", "PAYMENT");
 
   const isOnline = ONLINE_METHODS.includes(input.paymentMethod);
   const reservationExpiresAt = isOnline ? new Date(Date.now() + 30 * 60_000) : null;

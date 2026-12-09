@@ -268,13 +268,14 @@ export async function updateSettingsAction(_: unknown, fd: FormData) {
     const v = parse(z.object({
       enabledMethods: z.array(z.string().max(20)).default([]),
       autoCompleteDays: z.coerce.number().int(), returnWindowDays: z.coerce.number().int(),
-      requireProductApproval: z.string().optional(), requireSellerApproval: z.string().optional(),
+      requireProductApproval: z.string().optional(), requireSellerApproval: z.string().optional(), codRequiresVerifiedPhone: z.string().optional(),
       minimumPayout: pesoInput, abandonedCartHours: z.coerce.number().int().min(1).max(720),
       maintenanceMessage: z.string().trim().max(300).optional(),
     }), fd);
     await platform.updateSettings(me.id, {
       "payments.enabledMethods": v.enabledMethods, "orders.autoCompleteDays": v.autoCompleteDays, "orders.returnWindowDays": v.returnWindowDays,
       "catalog.requireProductApproval": v.requireProductApproval === "on", "sellers.requireApproval": v.requireSellerApproval === "on",
+      "checkout.codRequiresVerifiedPhone": v.codRequiresVerifiedPhone === "on",
       "payouts.minimumAmount": v.minimumPayout, "marketing.abandonedCartHours": v.abandonedCartHours, "platform.maintenanceMessage": v.maintenanceMessage ?? "",
     });
     revalidatePath("/", "layout");

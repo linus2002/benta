@@ -11,7 +11,7 @@ type Props = { searchParams: Promise<RawSearch> };
 export async function generateMetadata({ searchParams }: Props): Promise<Metadata> {
   const { q } = await searchParams;
   const term = Array.isArray(q) ? q[0] : q;
-  return { title: term ? `Search: ${term}` : "Search" };
+  return { title: term ? `Search: ${term}` : "Search", robots: { index: false, follow: true } };
 }
 
 export default async function SearchPage({ searchParams }: Props) {

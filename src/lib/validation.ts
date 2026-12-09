@@ -13,7 +13,9 @@ export const phPhoneSchema = z
   .string()
   .trim()
   .transform((v) => v.replace(/[\s-]/g, ""))
-  .pipe(z.string().regex(/^(\+639|09)\d{9}$/, "Use a PH mobile number, e.g. 09171234567"));
+  .pipe(z.string().regex(/^(\+639|09)\d{9}$/, "Use a PH mobile number, e.g. 09171234567"))
+  // Stored as 09XXXXXXXXX so one number can't register twice in two formats.
+  .transform((v) => (v.startsWith("+63") ? "0" + v.slice(3) : v));
 
 export const registerSchema = z.object({
   name: z.string().trim().min(2, "Enter your name").max(80),

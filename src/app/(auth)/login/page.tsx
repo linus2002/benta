@@ -1,10 +1,10 @@
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { LoginForm } from "@/components/auth/auth-forms";
+import { LoginMethods } from "@/components/auth/recovery-forms";
 import { getCurrentUser } from "@/server/auth/session";
 
-export const metadata: Metadata = { title: "Log in" };
+export const metadata: Metadata = { title: "Log in", robots: { index: false } };
 
 export default async function LoginPage({ searchParams }: { searchParams: Promise<{ next?: string }> }) {
   const { next } = await searchParams;
@@ -18,7 +18,7 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
           <CardDescription>Log in to shop, track orders and chat with sellers.</CardDescription>
         </CardHeader>
         <CardContent>
-          <LoginForm next={next} demo={demo} />
+          <LoginMethods next={next} demo={demo} />
         </CardContent>
       </Card>
       {demo && (

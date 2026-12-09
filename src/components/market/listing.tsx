@@ -176,6 +176,13 @@ export async function Listing({ basePath, raw, fixed = {} }: { basePath: string;
           </div>
         </div>
 
+        {result.correctedQuery && params.q && (
+          <p className="mb-4 rounded-lg bg-muted px-3 py-2 text-sm">
+            No exact matches for <span className="font-medium">“{params.q}”</span>. Showing results for{" "}
+            <Link href={hrefWith(basePath, raw, { q: result.correctedQuery, page: undefined })} className="font-semibold text-primary hover:underline">“{result.correctedQuery}”</Link>.
+          </p>
+        )}
+
         {result.items.length ? (
           <>
             <ProductGrid items={result.items} className="lg:grid-cols-4 xl:grid-cols-5" />

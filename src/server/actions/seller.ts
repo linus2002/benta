@@ -128,6 +128,17 @@ export async function arrangeShipmentAction(orderId: string, manualTracking?: st
   }, "Shipment arranged — print the label and pack the order");
 }
 
+/** Bulk "Arrange shipment" for the orders list. Returns a line per order. */
+export async function arrangeShipmentsAction(orderIds: string[]) {
+  return action(async () => {
+    const ctx = await requireStore("orders");
+    const ids = z.array(id).min(1, "Select at least one order").max(50, "Up to 50 orders at a time").parse(orderIds);
+    const results = await shipping.arrangeShipments(ctx.store.id, ctx.user.id, ids);
+    revalidatePath("/seller/orders");
+    return results;
+  });
+}
+
 export async function handToCourierAction(orderId: string) {
   return action(async () => {
     const ctx = await requireStore("orders");

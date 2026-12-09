@@ -4,7 +4,7 @@ import { JOBS } from "@/server/jobs";
 /**
  * Scheduled jobs. Call with `Authorization: Bearer $CRON_SECRET`, e.g. from Vercel Cron,
  * GitHub Actions or system cron. Suggested schedule:
- *   release-reservations, dispatch-notifications: every 5 min
+ *   release-reservations, dispatch-notifications, courier-sync: every 5 min
  *   group-buys, price-watch: every 15 min
  *   auto-complete, low-stock, abandoned-carts, retry-refunds, cleanup: hourly
  */

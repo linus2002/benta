@@ -1,6 +1,23 @@
 import "server-only";
 
 /** Outbound email/SMS channel adapters. "console" logs (dev); real providers when keys are set. */
+
+export const emailConfigured = () => process.env.EMAIL_PROVIDER === "resend" && !!process.env.RESEND_API_KEY;
+export const smsConfigured = () => process.env.SMS_PROVIDER === "semaphore" && !!process.env.SEMAPHORE_API_KEY;
+
+/**
+ * Codes and reset links must reach a real inbox/phone in production. In development
+ * without a provider, the action returns the code so the UI can show it, clearly
+ * labelled as a dev-only preview.
+ */
+export function devPreviewAllowed(channel: "EMAIL" | "SMS") {
+  const configured = channel === "EMAIL" ? emailConfigured() : smsConfigured();
+  if (configured) return false;
+  if (process.env.NODE_ENV === "production") {
+    throw new Error(`${channel === "EMAIL" ? "Email" : "SMS"} provider is not configured.`);
+  }
+  return true;
+}
 export async function sendEmail(to: string, subject: string, body: string) {
   if (process.env.EMAIL_PROVIDER === "resend" && process.env.RESEND_API_KEY) {
     const res = await fetch("https://api.resend.com/emails", {

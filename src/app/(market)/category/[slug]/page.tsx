@@ -7,6 +7,9 @@ import { Listing, type RawSearch } from "@/components/market/listing";
 import { ProductGridSkeleton } from "@/components/product/product-card";
 import { CategoryIcon } from "@/components/market/category-icon";
 import { io } from "next/cache";
+import { JsonLd } from "@/components/seo/json-ld";
+import { absUrl } from "@/lib/seo";
+import { site } from "@/config/site";
 
 type Props = { params: Promise<{ slug: string }>; searchParams: Promise<RawSearch> };
 
@@ -19,7 +22,14 @@ async function load(slug: string) {
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const c = await load((await params).slug);
-  return { title: c?.name ?? "Category" };
+  if (!c) return { title: "Category", robots: { index: false } };
+  const description = `Shop ${c.name} from verified sellers across the Philippines. Pay with GCash, Maya, card or COD on ${site.name}.`;
+  return {
+    title: c.name,
+    description,
+    alternates: { canonical: `/category/${c.slug}` },
+    openGraph: { title: `${c.name} · ${site.name}`, description, url: `/category/${c.slug}`, ...(c.imageUrl ? { images: [absUrl(c.imageUrl)] } : {}) },
+  };
 }
 
 export default async function CategoryPage({ params, searchParams }: Props) {
@@ -29,8 +39,16 @@ export default async function CategoryPage({ params, searchParams }: Props) {
   const cat = await load(slug);
   if (!cat) notFound();
 
+  const trail = [cat.parent, cat].filter(Boolean) as { slug: string; name: string }[];
   return (
     <div className="container-page py-6">
+      <JsonLd
+        data={{
+          "@context": "https://schema.org",
+          "@type": "BreadcrumbList",
+          itemListElement: [{ name: "Home", url: absUrl("/") }, ...trail.map((c) => ({ name: c.name, url: absUrl(`/category/${c.slug}`) }))].map((c, i) => ({ "@type": "ListItem", position: i + 1, name: c.name, item: c.url })),
+        }}
+      />
       <nav className="mb-3 text-sm text-muted-foreground" aria-label="Breadcrumb">
         <Link href="/" className="hover:text-foreground">Home</Link>
         <span className="mx-1.5">/</span>

@@ -8,7 +8,7 @@ import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { loginAction, registerAction } from "@/server/auth/actions";
 
-function PasswordInput({ name, autoComplete }: { name: string; autoComplete: string }) {
+export function PasswordInput({ name, autoComplete }: { name: string; autoComplete: string }) {
   const [show, setShow] = useState(false);
   return (
     <div className="relative">
@@ -34,6 +34,9 @@ export function LoginForm({ next, demo }: { next?: string; demo: boolean }) {
             <Field label="Password" name="password" errors={e}>
               <PasswordInput name="password" autoComplete="current-password" />
             </Field>
+            <div className="-mt-2 text-right">
+              <Link href="/forgot-password" className="text-sm text-primary hover:underline">Forgot password?</Link>
+            </div>
             <SubmitButton className="w-full" pendingText="Signing in…">Log in</SubmitButton>
             <p className="text-center text-sm text-muted-foreground">
               New here?{" "}

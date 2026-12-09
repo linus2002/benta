@@ -9,6 +9,7 @@ import { flashPrice } from "@/server/promotions/pricing";
 import { getSetting } from "@/server/settings";
 import { sendEmail, sendSms } from "@/lib/integrations/messaging";
 import { resolveExpiredGroupBuys } from "@/server/groupbuy/service";
+import { syncCourierShipments } from "@/server/shipping/service";
 
 /** Background jobs. Each is idempotent and safe to run concurrently with itself. */
 
@@ -119,11 +120,12 @@ export async function retryFailedRefunds() {
 }
 
 export async function cleanupExpired() {
-  const [sessions, limits] = await Promise.all([
+  const [sessions, limits, codes] = await Promise.all([
     db.session.deleteMany({ where: { expiresAt: { lt: new Date() } } }),
     db.rateLimit.deleteMany({ where: { resetAt: { lt: new Date(Date.now() - 3600_000) } } }),
+    db.verificationCode.deleteMany({ where: { expiresAt: { lt: new Date(Date.now() - 86400_000) } } }),
   ]);
-  return { sessions: sessions.count, rateLimits: limits.count };
+  return { sessions: sessions.count, rateLimits: limits.count, verificationCodes: codes.count };
 }
 
 export const JOBS: Record<string, () => Promise<unknown>> = {
@@ -134,6 +136,7 @@ export const JOBS: Record<string, () => Promise<unknown>> = {
   "low-stock": lowStockAlerts,
   "abandoned-carts": abandonedCartReminders,
   "dispatch-notifications": dispatchOutboundNotifications,
+  "courier-sync": syncCourierShipments,
   "retry-refunds": retryFailedRefunds,
   cleanup: cleanupExpired,
 };
