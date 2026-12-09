@@ -9,6 +9,10 @@ const nextConfig: NextConfig = {
     // loading.tsx Suspense boundaries. Only validate instant navigation where a segment opts in.
     instantInsights: { validationLevel: "manual-warning" },
   },
+  async headers() {
+    // The service worker must be re-checked on every visit so updates roll out.
+    return [{ source: "/sw.js", headers: [{ key: "Cache-Control", value: "no-cache, no-store, must-revalidate" }, { key: "Service-Worker-Allowed", value: "/" }] }];
+  },
   turbopack: {
     rules: {
       "*.css": {

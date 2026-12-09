@@ -49,3 +49,9 @@ next-env.d.ts
 
 # local tool data (Claude plugins)
 /.claude/data/
+
+# Playwright
+/test-results/
+/playwright-report/
+/blob-report/
+/playwright/.cache/

@@ -10,6 +10,7 @@ import { orderNumber, cancelOrderTx } from "@/server/orders/core";
 import { activePaymentProvider, ONLINE_METHODS } from "@/lib/integrations/payments";
 import { notify } from "@/server/notifications/service";
 import { getSetting } from "@/server/settings";
+import { assessCheckoutRisk } from "@/server/fraud/service";
 import { Prisma } from "@/generated/prisma/client";
 import type { PaymentMethod } from "@/generated/prisma/enums";
 
@@ -303,6 +304,9 @@ export async function placeOrder(user: { id: string; name: string; email: string
     }
     throw e;
   }
+
+  // Fraud scoring never blocks a sale: it flags orders for sellers and the admin risk queue.
+  await assessCheckoutRisk(checkoutId).catch((e) => console.error("[fraud] assessment failed", checkoutId, e));
 
   if (!isOnline) return resultFor(checkoutId, null, "PENDING");
 

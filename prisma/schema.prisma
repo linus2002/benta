@@ -309,6 +309,7 @@ model User {
   aiConversations AiConversation[]
   affiliateLinks  AffiliateLink[]
   verificationCodes VerificationCode[]
+  pushSubscriptions PushSubscription[]
 
   @@index([status])
   @@index([createdAt])
@@ -872,9 +873,19 @@ model Order {
   conversations Conversation[]
   groupBuyParticipant GroupBuyParticipant?
 
+  /// Fraud risk at placement (see src/server/fraud). LOW | MEDIUM | HIGH
+  riskScore        Int       @default(0)
+  riskLevel        String    @default("LOW")
+  riskReasons      Json      @default("[]")
+  /// Admin review of a flagged order: CLEARED (looks fine) | CONFIRMED (fraud)
+  riskDecision     String?
+  riskReviewedAt   DateTime?
+  riskReviewedById String?
+
   @@index([buyerId, createdAt])
   @@index([storeId, status, createdAt])
   @@index([status, createdAt])
+  @@index([riskLevel, riskReviewedAt])
 }
 
 model OrderItem {
@@ -1636,6 +1647,43 @@ model AuditLog {
   @@index([entityType, entityId])
   @@index([actorId, createdAt])
   @@index([createdAt])
+}
+
+/// Error monitoring: one row per distinct error (grouped by fingerprint), with the latest sample.
+model ErrorGroup {
+  id          String    @id @default(cuid())
+  fingerprint String    @unique
+  source      String    // server | client | action | job
+  name        String
+  message     String
+  stack       String?
+  path        String?
+  count       Int       @default(1)
+  usersHit    String[]  @default([])
+  status      String    @default("OPEN") // OPEN | RESOLVED | IGNORED
+  lastContext Json      @default("{}")
+  firstSeen   DateTime  @default(now())
+  lastSeen    DateTime  @default(now())
+  alertedAt   DateTime?
+  resolvedAt  DateTime?
+
+  @@index([status, lastSeen])
+}
+
+/// Web Push subscription for a browser/device (VAPID). Removed when the push service says it's gone.
+model PushSubscription {
+  id         String   @id @default(cuid())
+  userId     String
+  endpoint   String   @unique
+  p256dh     String
+  auth       String
+  userAgent  String?
+  failures   Int      @default(0)
+  createdAt  DateTime @default(now())
+  lastUsedAt DateTime?
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
 }
 
 model PlatformSetting {

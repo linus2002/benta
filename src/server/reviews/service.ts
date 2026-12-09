@@ -3,14 +3,17 @@ import { db } from "@/server/db";
 import { AppError } from "@/server/errors";
 import { notify } from "@/server/notifications/service";
 import type { Prisma } from "@/generated/prisma/client";
+import { reviewerLinkedToStore } from "@/server/fraud/service";
 
 /**
  * Verified-purchase reviews. A review is tied 1:1 to a COMPLETED order item.
  * Suspicious review heuristics flag (not delete) reviews for moderation.
  */
 
-export function suspicionScore(input: { body?: string | null; rating: number; accountAgeDays: number; reviewsLast24h: number; sameTextCount: number }) {
+export function suspicionScore(input: { body?: string | null; rating: number; accountAgeDays: number; reviewsLast24h: number; sameTextCount: number; linkedToStore?: boolean }) {
   let s = 0;
+  // Reviewer shares a phone, address or network with the seller's team: likely self-reviewing.
+  if (input.linkedToStore) s += 0.7;
   const text = (input.body ?? "").trim();
   if (input.accountAgeDays < 2) s += 0.3;
   if (input.reviewsLast24h >= 5) s += 0.3;
@@ -39,11 +42,12 @@ export async function createReview(userId: string, input: { orderItemId: string;
 
   const user = await db.user.findUniqueOrThrow({ where: { id: userId }, select: { createdAt: true } });
   const body = input.body?.trim().slice(0, 2000) || null;
-  const [recent, same] = await Promise.all([
+  const [recent, same, linkedToStore] = await Promise.all([
     db.review.count({ where: { userId, createdAt: { gt: new Date(Date.now() - 86400_000) } } }),
     body && body.length > 15 ? db.review.count({ where: { body, userId: { not: userId } } }) : 0,
+    reviewerLinkedToStore(userId, item.order.storeId),
   ]);
-  const score = suspicionScore({ body, rating: input.rating, accountAgeDays: (Date.now() - user.createdAt.getTime()) / 86400_000, reviewsLast24h: recent, sameTextCount: same });
+  const score = suspicionScore({ body, rating: input.rating, accountAgeDays: (Date.now() - user.createdAt.getTime()) / 86400_000, reviewsLast24h: recent, sameTextCount: same, linkedToStore });
 
   const review = await db.$transaction(async (tx) => {
     const r = await tx.review.create({

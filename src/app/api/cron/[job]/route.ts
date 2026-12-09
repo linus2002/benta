@@ -1,5 +1,6 @@
 import { timingSafeEqual } from "node:crypto";
 import { JOBS } from "@/server/jobs";
+import { captureError } from "@/server/monitoring/errors";
 
 /**
  * Scheduled jobs. Call with `Authorization: Bearer $CRON_SECRET`, e.g. from Vercel Cron,
@@ -21,14 +22,24 @@ async function run(req: Request, ctx: RouteContext<"/api/cron/[job]">) {
   const { job } = await ctx.params;
   if (job === "all") {
     const results: Record<string, unknown> = {};
-    for (const [name, fn] of Object.entries(JOBS)) results[name] = await fn().catch((e) => ({ error: String(e) }));
+    for (const [name, fn] of Object.entries(JOBS)) {
+      results[name] = await fn().catch(async (e) => {
+        await captureError(e, { source: "job", path: `/api/cron/${name}` });
+        return { error: String(e) };
+      });
+    }
     return Response.json(results);
   }
   const fn = JOBS[job];
   if (!fn) return new Response("Unknown job", { status: 404 });
   const started = Date.now();
-  const result = await fn();
-  return Response.json({ job, ms: Date.now() - started, result });
+  try {
+    const result = await fn();
+    return Response.json({ job, ms: Date.now() - started, result });
+  } catch (e) {
+    await captureError(e, { source: "job", path: `/api/cron/${job}` });
+    return Response.json({ job, error: "Job failed; see Admin → Errors" }, { status: 500 });
+  }
 }
 
 export const GET = run;

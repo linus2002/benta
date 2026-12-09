@@ -7,6 +7,8 @@ import { db } from "@/server/db";
 import { Logo } from "@/components/layout/site-header";
 import { AdminNav } from "@/components/admin/admin-nav";
 import { Button } from "@/components/ui/button";
+import { openRiskCount } from "@/server/fraud/service";
+import { openErrorCount } from "@/server/monitoring/errors";
 
 export const metadata: Metadata = { title: { template: "%s · Admin", default: "Admin" }, robots: { index: false } };
 
@@ -22,7 +24,7 @@ async function Chrome({ children }: { children: React.ReactNode }) {
       </div>
     );
   }
-  const [stores, riders, products, disputes, reports, payouts, refunds] = await Promise.all([
+  const [stores, riders, products, disputes, reports, payouts, refunds, risk, errors] = await Promise.all([
     db.store.count({ where: { status: "PENDING" } }),
     db.riderProfile.count({ where: { isApproved: false } }),
     db.product.count({ where: { status: "PENDING_REVIEW" } }),
@@ -30,6 +32,8 @@ async function Chrome({ children }: { children: React.ReactNode }) {
     db.report.count({ where: { status: { in: ["OPEN", "INVESTIGATING"] } } }),
     db.payout.count({ where: { status: { in: ["REQUESTED", "APPROVED"] } } }),
     db.refund.count({ where: { OR: [{ status: "FAILED" }, { status: "PENDING", payment: { method: "COD" } }] } }),
+    openRiskCount(),
+    openErrorCount(),
   ]);
   return (
     <>
@@ -43,7 +47,7 @@ async function Chrome({ children }: { children: React.ReactNode }) {
         </div>
       </header>
       <div className="mx-auto grid max-w-[1400px] gap-6 px-4 py-6 lg:grid-cols-[210px_1fr]">
-        <aside className="lg:sticky lg:top-20 lg:self-start"><AdminNav perms={user.adminPermissions} badges={{ "/admin/sellers": stores, "/admin/riders": riders, "/admin/products": products, "/admin/disputes": disputes, "/admin/reports": reports, "/admin/payouts": payouts, "/admin/refunds": refunds }} /></aside>
+        <aside className="lg:sticky lg:top-20 lg:self-start"><AdminNav perms={user.adminPermissions} badges={{ "/admin/sellers": stores, "/admin/riders": riders, "/admin/products": products, "/admin/disputes": disputes, "/admin/reports": reports, "/admin/payouts": payouts, "/admin/refunds": refunds, "/admin/risk": risk, "/admin/errors": errors }} /></aside>
         <main className="min-w-0">{children}</main>
       </div>
     </>

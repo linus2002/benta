@@ -3,7 +3,7 @@ import Link from "next/link";
 import { ShoppingCart } from "lucide-react";
 import { requireUserPage } from "@/server/auth/guards";
 import { getCart } from "@/server/cart/service";
-import { getRecommendations } from "@/server/catalog/service";
+import { alsoBought, getRecommendations } from "@/server/catalog/service";
 import { CartView } from "@/components/cart/cart-view";
 import { EmptyState, PageHeader, SectionHeader } from "@/components/common/primitives";
 import { ProductRail } from "@/components/product/product-card";
@@ -13,7 +13,11 @@ export const metadata: Metadata = { title: "Cart", robots: { index: false } };
 
 export default async function CartPage() {
   const user = await requireUserPage("/cart");
-  const [cart, recs] = await Promise.all([getCart(user.id), getRecommendations(user.id, 12)]);
+  const cart = await getCart(user.id);
+  const inCart = [...new Set(cart.groups.flatMap((g) => g.lines.map((l) => l.productId)))];
+  // Pair well with what's in the cart; otherwise personal picks.
+  const [paired, personal] = await Promise.all([alsoBought(inCart, 12), getRecommendations(user.id, 12)]);
+  const recs = (paired.length >= 4 ? paired : personal).filter((p) => !inCart.includes(p.id));
   return (
     <div className="container-page space-y-10 py-6">
       <div>
@@ -26,7 +30,7 @@ export default async function CartPage() {
       </div>
       {recs.length > 0 && (
         <section>
-          <SectionHeader title="You might like" />
+          <SectionHeader title={paired.length >= 4 ? "Frequently bought together" : "You might like"} />
           <ProductRail items={recs} />
         </section>
       )}

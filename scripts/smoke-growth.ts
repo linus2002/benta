@@ -54,7 +54,8 @@ async function main() {
     cleanup.push(() => db.address.delete({ where: { id: addr.id } }));
     const variant = await db.productVariant.findFirstOrThrow({
       where: { stock: { gte: 3 }, isActive: true, product: { status: "ACTIVE", store: { city: "Makati", status: "ACTIVE", isOpen: true } } },
-      include: { product: { select: { storeId: true, store: { select: { ownerId: true } } } } },
+      orderBy: { price: "asc" },
+    include: { product: { select: { storeId: true, store: { select: { ownerId: true } } } } },
     });
     const storeId = variant.product.storeId;
     const sellerId = variant.product.store.ownerId;
@@ -154,7 +155,8 @@ async function main() {
 
     if (process.env.SELLER_COOKIE) {
       const seller = await db.user.findUniqueOrThrow({ where: { id: sellerId }, select: { email: true } });
-      const wb = await get(`/seller/orders/waybills?ids=${order.id},${order2.id}`, process.env.SELLER_COOKIE);
+      // seller1 runs two stores: switch to the one these orders belong to (as the store switcher does).
+      const wb = await get(`/seller/orders/waybills?ids=${order.id},${order2.id}`, `${process.env.SELLER_COOKIE}; plk_store=${storeId}`);
       assert.equal(wb.status, 200);
       if (seller.email === "seller1@palengke.test") {
         assert.ok(wb.body.includes(sh.trackingNumber) && wb.body.includes(tracking), "both labels");

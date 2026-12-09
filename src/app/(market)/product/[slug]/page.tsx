@@ -3,7 +3,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { after } from "next/server";
 import { BadgeCheck, MapPin, ShieldCheck, Store, Truck, Users, RotateCcw } from "lucide-react";
-import { getProductBySlug, recordProductView, relatedProducts, moreFromStore } from "@/server/catalog/service";
+import { alsoBought, getProductBySlug, recordProductView, relatedProducts, moreFromStore } from "@/server/catalog/service";
 import { listProductReviews, reviewHighlights } from "@/server/reviews/service";
 import { isWishlisted, isFollowing, getPriceWatch } from "@/server/engagement/service";
 import { flashPrice } from "@/server/promotions/pricing";
@@ -105,7 +105,7 @@ export default async function ProductPage({ params, searchParams }: Props) {
   const rstar = [1, 2, 3, 4, 5].includes(Number(sp.rstar)) ? Number(sp.rstar) : undefined;
   const rmedia = sp.rmedia === "1";
 
-  const [reviews, highlights, related, fromStore, questions, wish, follow, watch, groupBuy, collections] = await Promise.all([
+  const [reviews, highlights, related, fromStore, questions, wish, follow, watch, groupBuy, collections, boughtWith] = await Promise.all([
     listProductReviews(product.id, { page: rpage, rating: rstar, withMedia: rmedia, viewerId: user?.id }),
     reviewHighlights(product.id),
     relatedProducts(product.id, product.categoryId),
@@ -121,6 +121,7 @@ export default async function ProductPage({ params, searchParams }: Props) {
     user ? getPriceWatch(user.id, product.id) : null,
     db.groupBuy.findFirst({ where: { productId: product.id, status: "OPEN", deadline: { gt: new Date() } }, include: { _count: { select: { participants: true } } } }),
     user ? db.collection.findMany({ where: { userId: user.id }, orderBy: { createdAt: "desc" }, take: 20, select: { id: true, title: true, items: { where: { productId: product.id }, select: { productId: true } } } }) : [],
+    alsoBought([product.id], 12),
   ]);
 
   // Count the view after the response streams (don't block rendering).
@@ -368,6 +369,13 @@ export default async function ProductPage({ params, searchParams }: Props) {
           )}
         </aside>
       </div>
+
+      {boughtWith.length > 0 && (
+        <section>
+          <SectionHeader title="Customers also bought" />
+          <ProductRail items={boughtWith} />
+        </section>
+      )}
 
       {related.length > 0 && (
         <section>

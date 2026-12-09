@@ -8,6 +8,8 @@ import { pesoInput } from "@/lib/validation";
 import * as people from "@/server/admin/people";
 import * as ops from "@/server/admin/ops";
 import * as platform from "@/server/admin/platform";
+import * as fraud from "@/server/fraud/service";
+import * as errorsSvc from "@/server/monitoring/errors";
 
 const id = z.string().min(1).max(64);
 const note = z.string().trim().max(1000).default("");
@@ -280,4 +282,38 @@ export async function updateSettingsAction(_: unknown, fd: FormData) {
     });
     revalidatePath("/", "layout");
   }, "Settings saved");
+}
+
+// ── Fraud / risk ───────────────────────────────────────────────────
+
+export async function clearRiskAction(orderId: string, reason: string) {
+  return action(async () => {
+    const me = await requireAdmin("fraud.manage");
+    await fraud.recordRiskDecision(me.id, id.parse(orderId), "CLEARED", note.parse(reason));
+    revalidatePath("/admin/risk");
+  }, "Marked as safe");
+}
+
+/** Confirmed fraud: cancel the order (refunding anything paid) and optionally suspend the buyer. */
+export async function confirmFraudAction(orderId: string, reason: string, suspendBuyer: boolean) {
+  return action(async () => {
+    const me = await requireAdmin("fraud.manage");
+    const r = z.string().trim().min(5, "Give a reason").max(300).parse(reason);
+    const oid = id.parse(orderId);
+    await fraud.recordRiskDecision(me.id, oid, "CONFIRMED", r);
+    const order = await ops.getOrderAdmin(oid);
+    if (order && ["PENDING_PAYMENT", "TO_PROCESS", "READY_TO_SHIP"].includes(order.status)) await ops.adminCancelOrder(me.id, oid, `Fraud: ${r}`);
+    if (suspendBuyer && order) await people.setUserStatus(me.id, order.buyerId, "SUSPENDED", `Fraud: ${r}`);
+    revalidatePath("/admin/risk");
+  }, suspendBuyer ? "Order cancelled and buyer suspended" : "Order cancelled");
+}
+
+// ── Error monitoring ───────────────────────────────────────────────
+
+export async function setErrorStatusAction(groupId: string, status: "OPEN" | "RESOLVED" | "IGNORED") {
+  return action(async () => {
+    await requireAdmin("settings.manage");
+    await errorsSvc.setErrorStatus(id.parse(groupId), z.enum(["OPEN", "RESOLVED", "IGNORED"]).parse(status));
+    revalidatePath("/admin/errors");
+  }, status === "RESOLVED" ? "Marked resolved" : status === "IGNORED" ? "Ignored" : "Reopened");
 }

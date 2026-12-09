@@ -1,6 +1,7 @@
 import "server-only";
 import { db, type DbOrTx } from "@/server/db";
 import { publish } from "@/server/realtime";
+import { flushPushSoon, pushConfigured } from "./push";
 import type { NotificationType } from "@/generated/prisma/client";
 
 export type NotifyInput = {
@@ -35,6 +36,15 @@ export async function notify(input: NotifyInput, client: DbOrTx = db) {
         await client.notificationDelivery.create({ data: { channel: "EMAIL", to: user.email, subject: input.title, body: input.body } });
       if (input.sms && user.phone && user.profile?.notifySms)
         await client.notificationDelivery.create({ data: { channel: "SMS", to: user.phone, body: `${input.title}: ${input.body}`.slice(0, 300) } });
+    }
+  }
+
+  // Web push to the user's devices (if they turned it on); sent right after the transaction commits.
+  if (pushConfigured()) {
+    const devices = await client.pushSubscription.count({ where: { userId: input.userId, user: { profile: { notifyPush: true } } } });
+    if (devices > 0) {
+      await client.notificationDelivery.create({ data: { channel: "PUSH", to: input.userId, subject: input.title, body: JSON.stringify({ body: input.body, link: input.link ?? null, tag: n.id }) } });
+      flushPushSoon();
     }
   }
 

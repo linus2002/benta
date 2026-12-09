@@ -24,6 +24,7 @@ async function main() {
   await db.riderProfile.update({ where: { userId: r1.id }, data: { isOnline: true } });
   const variant = await db.productVariant.findFirstOrThrow({
     where: { stock: { gte: 2 }, isActive: true, product: { status: "ACTIVE", store: { ownerId: seller.id, city: "Makati", status: "ACTIVE", isOpen: true } } },
+    orderBy: { price: "asc" },
     include: { product: { select: { storeId: true } } },
   });
   const addr = await db.address.create({ data: { userId: buyer.id, label: "Smoke", recipient: "Smoke Recipient", phone: "09170000001", line1: "1 Ayala Ave", barangay: "San Lorenzo", city: "Makati", province: "Metro Manila", region: "NCR", postalCode: "1223", lat: 14.5547, lng: 121.0244 } });

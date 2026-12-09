@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
-  Bike, Flag, FolderTree, Gavel, LayoutDashboard, Megaphone, Package, Receipt, ScrollText, Settings, Shield, ShieldCheck, ShoppingBag, Store, Truck, Undo2, Users, Wallet,
+  Bike, Bug, Flag, FolderTree, Gavel, LayoutDashboard, Megaphone, Package, Receipt, ScrollText, Settings, Shield, ShieldAlert, ShieldCheck, ShoppingBag, Store, Truck, Undo2, Users, Wallet,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 
@@ -22,7 +22,9 @@ export const ADMIN_LINKS = [
   { href: "/admin/promotions", label: "Promotions", icon: Megaphone, perm: "promotions.manage" },
   { href: "/admin/couriers", label: "Couriers", icon: Truck, perm: "couriers.manage" },
   { href: "/admin/reports", label: "Reports & fraud", icon: Flag, perm: "content.moderate" },
+  { href: "/admin/risk", label: "Order risk", icon: ShieldAlert, perm: "fraud.manage" },
   { href: "/admin/moderation", label: "Moderation", icon: ShieldCheck, perm: "content.moderate" },
+  { href: "/admin/errors", label: "Errors", icon: Bug, perm: "settings.manage" },
   { href: "/admin/audit", label: "Audit log", icon: ScrollText, perm: "audit.view" },
   { href: "/admin/settings", label: "Settings", icon: Settings, perm: "settings.manage" },
   { href: "/admin/roles", label: "Admin roles", icon: Shield, perm: "admins.manage" },

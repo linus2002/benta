@@ -63,6 +63,13 @@ export default async function SellerOrderPage({ params }: { params: Promise<{ id
       {s === "READY_TO_SHIP" && o.courierCode === "INHOUSE" && (
         <p className="rounded-xl border bg-primary/5 p-3 text-sm">Waiting for a Palengke rider to accept and pick up this parcel. Keep it packed with the order number visible.</p>
       )}
+      {o.riskLevel !== "LOW" && o.riskDecision !== "CLEARED" && ["TO_PROCESS", "READY_TO_SHIP"].includes(s) && o.checkout.paymentMethod === "COD" && (
+        <div className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900 dark:bg-amber-950/40 dark:text-amber-200">
+          <p className="font-medium">{o.riskLevel === "HIGH" ? "High-risk" : "Unusual"} COD order: call the buyer to confirm before shipping.</p>
+          <ul className="mt-1 list-disc pl-5 text-xs">{(o.riskReasons as { label: string }[]).slice(0, 4).map((r) => <li key={r.label}>{r.label}</li>)}</ul>
+          <p className="mt-1 text-xs">Palengke&apos;s team reviews these too. If the buyer can&apos;t be reached, you can cancel with the reason &quot;Suspected fraudulent order&quot;.</p>
+        </div>
+      )}
       {o.cancelReason && <p className="rounded-xl bg-sale/5 p-3 text-sm text-sale">Cancelled{o.cancelledBy ? ` by ${o.cancelledBy.toLowerCase()}` : ""}: {o.cancelReason}</p>}
       {rr && (
         <section className="space-y-2 rounded-xl border bg-card p-4 text-sm">

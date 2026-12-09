@@ -4,6 +4,8 @@ import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { site } from "@/config/site";
 import { siteUrl } from "@/lib/seo";
+import { ErrorReporter } from "@/components/monitoring/error-reporter";
+import { ServiceWorkerRegister } from "@/components/pwa/sw-register";
 import "./globals.css";
 
 const poppins = Poppins({
@@ -18,12 +20,13 @@ export const metadata: Metadata = {
   title: { default: `${site.name} — ${site.tagline}`, template: `%s · ${site.name}` },
   description: site.description,
   applicationName: site.name,
+  appleWebApp: { capable: true, title: site.name, statusBarStyle: "default" },
   openGraph: { siteName: site.name, locale: "en_PH", type: "website" },
   twitter: { card: "summary_large_image" },
   formatDetection: { telephone: false },
 };
 
-export const viewport: Viewport = { themeColor: "#ffffff", width: "device-width", initialScale: 1 };
+export const viewport: Viewport = { themeColor: "#0f766e", width: "device-width", initialScale: 1 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
@@ -31,6 +34,8 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       <body className="min-h-full bg-background text-foreground">
         <TooltipProvider>{children}</TooltipProvider>
         <Toaster position="top-center" richColors closeButton />
+        <ErrorReporter />
+        <ServiceWorkerRegister />
       </body>
     </html>
   );

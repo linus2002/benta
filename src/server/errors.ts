@@ -43,6 +43,7 @@ export async function action<T>(fn: () => Promise<T>, successMessage?: string): 
       return { ok: false, error: "Please check the highlighted fields.", code: "VALIDATION", fieldErrors };
     }
     console.error("[action] unexpected error", e);
+    globalThis.__plkReportError?.(e, { source: "action", extra: { action: fn.name || undefined } });
     return { ok: false, error: "Something went wrong. Please try again." };
   }
 }

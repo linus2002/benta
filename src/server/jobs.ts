@@ -8,6 +8,7 @@ import { getActiveFlash } from "@/server/catalog/service";
 import { flashPrice } from "@/server/promotions/pricing";
 import { getSetting } from "@/server/settings";
 import { sendEmail, sendSms } from "@/lib/integrations/messaging";
+import { dispatchPendingPush } from "@/server/notifications/push";
 import { resolveExpiredGroupBuys } from "@/server/groupbuy/service";
 import { syncCourierShipments } from "@/server/shipping/service";
 
@@ -97,7 +98,8 @@ export async function abandonedCartReminders() {
 }
 
 export async function dispatchOutboundNotifications() {
-  const pending = await db.notificationDelivery.findMany({ where: { status: "PENDING", attempts: { lt: 5 } }, orderBy: { createdAt: "asc" }, take: 100 });
+  const push = await dispatchPendingPush();
+  const pending = await db.notificationDelivery.findMany({ where: { channel: { in: ["EMAIL", "SMS"] }, status: "PENDING", attempts: { lt: 5 } }, orderBy: { createdAt: "asc" }, take: 100 });
   let sent = 0;
   for (const d of pending) {
     try {
@@ -109,7 +111,7 @@ export async function dispatchOutboundNotifications() {
       await db.notificationDelivery.update({ where: { id: d.id }, data: { attempts: { increment: 1 }, error: String(e).slice(0, 500), status: d.attempts + 1 >= 5 ? "FAILED" : "PENDING" } });
     }
   }
-  return { sent, pending: pending.length };
+  return { sent, pending: pending.length, push };
 }
 
 export async function retryFailedRefunds() {

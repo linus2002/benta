@@ -4,6 +4,7 @@ import { flashPrice } from "@/server/promotions/pricing";
 import { cache } from "react";
 import { Prisma } from "@/generated/prisma/client";
 import { likeEscape, parseQuery } from "@/lib/search-terms";
+import { buildProfile, diversify, isEmptyProfile, scoreCandidate, topKeys, type InterestEvent } from "./recommend-rules";
 
 // ── Shared DTOs ────────────────────────────────────────────────────
 
@@ -385,34 +386,106 @@ export async function getProductSection(kind: "trending" | "bestsellers" | "new"
 }
 
 /** Personalised: categories from recent views + follows; falls back to top rated. */
+/** Loads cards for ids, keeping the given order. */
+async function cardsInOrder(ids: string[]) {
+  if (!ids.length) return [];
+  const rows = await db.product.findMany({ where: { ...publicProductWhere, id: { in: ids } }, select: productCardSelect });
+  const pos = new Map(ids.map((id, i) => [id, i]));
+  return toCards(rows.sort((a, b) => pos.get(a.id)! - pos.get(b.id)!));
+}
+
+/** The shopper's interest profile from purchases, wishlist, views, follows and searches. */
+async function interestProfile(userId: string) {
+  const since = new Date(Date.now() - 180 * 86400_000);
+  const pick = { categoryId: true, brandId: true, storeId: true } as const;
+  const [bought, saved, viewed, follows, searches, everBought] = await Promise.all([
+    db.orderItem.findMany({ where: { order: { buyerId: userId, createdAt: { gt: since }, status: { notIn: ["CANCELLED", "PENDING_PAYMENT"] } } }, select: { productId: true, order: { select: { createdAt: true } }, product: { select: pick } }, take: 100 }),
+    db.wishlistItem.findMany({ where: { wishlist: { userId } }, select: { productId: true, createdAt: true, product: { select: pick } }, take: 100 }),
+    db.recentlyViewed.findMany({ where: { userId }, orderBy: { viewedAt: "desc" }, select: { productId: true, viewedAt: true, product: { select: pick } }, take: 60 }),
+    db.storeFollower.findMany({ where: { userId }, select: { storeId: true, createdAt: true }, take: 30 }),
+    db.searchHistory.findMany({ where: { userId }, orderBy: { createdAt: "desc" }, select: { query: true, createdAt: true }, take: 5 }),
+    // Everything they've ever bought is excluded, not just recent purchases.
+    db.orderItem.findMany({ where: { order: { buyerId: userId, status: { notIn: ["CANCELLED", "PENDING_PAYMENT"] } } }, select: { productId: true }, distinct: ["productId"], take: 1000 }),
+  ]);
+  // A search counts toward the categories of what it found.
+  const searchEvents = await Promise.all(
+    searches.map(async (s) => {
+      const ids = (await matchQuery(s.query)).ids.slice(0, 5);
+      const rows = ids.length ? await db.product.findMany({ where: { id: { in: ids } }, select: pick }) : [];
+      return rows.map((r) => ({ kind: "search" as const, ...r, at: s.createdAt }));
+    }),
+  );
+  const events: InterestEvent[] = [
+    ...bought.map((b) => ({ kind: "purchase" as const, ...b.product, at: b.order.createdAt })),
+    ...saved.map((w) => ({ kind: "wishlist" as const, ...w.product, at: w.createdAt })),
+    ...viewed.map((v) => ({ kind: "view" as const, ...v.product, at: v.viewedAt })),
+    ...follows.map((f) => ({ kind: "follow" as const, storeId: f.storeId, at: f.createdAt })),
+    ...searchEvents.flat(),
+  ];
+  return { profile: buildProfile(events), purchased: new Set(everBought.map((b) => b.productId)), recentlyViewed: new Set(viewed.slice(0, 10).map((v) => v.productId)) };
+}
+
+/**
+ * "Recommended for you": products from the shopper's strongest categories, brands and
+ * stores, minus things they already bought or just looked at. Falls back to top rated.
+ */
 export async function getRecommendations(userId: string | null, take = 18) {
-  if (userId) {
-    const recent = await db.recentlyViewed.findMany({
-      where: { userId },
-      orderBy: { viewedAt: "desc" },
-      take: 20,
-      select: { productId: true, product: { select: { categoryId: true } } },
+  if (!userId) return getProductSection("toprated", take);
+  const { profile, purchased, recentlyViewed } = await interestProfile(userId);
+  if (!isEmptyProfile(profile)) {
+    const exclude = [...purchased, ...recentlyViewed];
+    const candidates = await db.product.findMany({
+      where: {
+        ...publicProductWhere,
+        ...(exclude.length ? { id: { notIn: exclude } } : {}),
+        OR: [
+          { categoryId: { in: topKeys(profile.categories, 6) } },
+          { brandId: { in: topKeys(profile.brands, 5) } },
+          { storeId: { in: topKeys(profile.stores, 5) } },
+        ],
+      },
+      select: { id: true, categoryId: true, brandId: true, storeId: true, rating: true, soldCount: true },
+      take: 400,
     });
-    const follows = await db.storeFollower.findMany({ where: { userId }, select: { storeId: true }, take: 20 });
-    const categoryIds = [...new Set(recent.map((r) => r.product.categoryId))];
-    if (categoryIds.length || follows.length) {
-      const rows = await db.product.findMany({
-        where: {
-          ...publicProductWhere,
-          id: { notIn: recent.map((r) => r.productId) },
-          OR: [
-            ...(categoryIds.length ? [{ categoryId: { in: categoryIds } }] : []),
-            ...(follows.length ? [{ storeId: { in: follows.map((f) => f.storeId) } }] : []),
-          ],
-        },
-        orderBy: [{ rating: "desc" }, { soldCount: "desc" }],
-        take,
-        select: productCardSelect,
-      });
-      if (rows.length >= 6) return toCards(rows);
-    }
+    const ranked = diversify(candidates.map((c) => ({ ...c, score: scoreCandidate(c, profile) })).sort((a, b) => b.score - a.score)).slice(0, take);
+    if (ranked.length >= 6) return cardsInOrder(ranked.map((r) => r.id));
   }
-  return getProductSection("toprated", take);
+  // Not enough signal yet: top rated, minus what they already own.
+  return (await getProductSection("toprated", Math.min(60, take + purchased.size))).filter((p) => !purchased.has(p.id)).slice(0, take);
+}
+
+/**
+ * "Customers also bought": products that appear in the same orders as the given ones
+ * (excluding cancelled orders), most frequent first.
+ */
+export async function alsoBought(productIds: string[], take = 12) {
+  if (!productIds.length) return [];
+  const rows = await db.$queryRaw<{ productId: string; n: number }[]>`
+    SELECT oi2."productId", COUNT(DISTINCT oi2."orderId")::int AS n
+      FROM "OrderItem" oi1
+      JOIN "Order" o ON o."id" = oi1."orderId" AND o."status" NOT IN ('CANCELLED', 'PENDING_PAYMENT')
+      JOIN "OrderItem" oi2 ON oi2."orderId" = o."id" AND oi2."productId" <> ALL(${productIds}::text[])
+     WHERE oi1."productId" = ANY(${productIds}::text[])
+     GROUP BY oi2."productId"
+     ORDER BY n DESC
+     LIMIT ${take * 2}`;
+  // Also bought by the same shoppers (not just in the same order) fills thin data.
+  let ids = rows.map((r) => r.productId);
+  if (ids.length < take) {
+    const viaBuyers = await db.$queryRaw<{ productId: string; n: number }[]>`
+      SELECT oi2."productId", COUNT(DISTINCT o2."buyerId")::int AS n
+        FROM "OrderItem" oi1
+        JOIN "Order" o1 ON o1."id" = oi1."orderId" AND o1."status" NOT IN ('CANCELLED', 'PENDING_PAYMENT')
+        JOIN "Order" o2 ON o2."buyerId" = o1."buyerId" AND o2."status" NOT IN ('CANCELLED', 'PENDING_PAYMENT')
+        JOIN "OrderItem" oi2 ON oi2."orderId" = o2."id" AND oi2."productId" <> ALL(${productIds}::text[])
+       WHERE oi1."productId" = ANY(${productIds}::text[])
+       GROUP BY oi2."productId"
+       HAVING COUNT(DISTINCT o2."buyerId") >= 2
+       ORDER BY n DESC
+       LIMIT ${take * 2}`;
+    ids = [...new Set([...ids, ...viaBuyers.map((r) => r.productId)])];
+  }
+  return (await cardsInOrder(ids)).slice(0, take);
 }
 
 export async function getRecentlyViewed(userId: string, take = 12) {
